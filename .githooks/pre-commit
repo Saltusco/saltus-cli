@@ -1,0 +1,8 @@
+#!/bin/sh
+# Blocks commits that contain secrets. Installed by `npm run hooks:install`.
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed, so the secret scan cannot run." >&2
+  echo "Install it (see README.md, 'Secret scanning'), then commit again." >&2
+  exit 1
+fi
+exec gitleaks protect --staged --config .gitleaks.toml --redact --verbose

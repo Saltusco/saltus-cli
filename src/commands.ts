@@ -1,0 +1,142 @@
+/** A command shown in `saltus help`. Subcommands are listed in `usage`. */
+export interface CommandInfo {
+  /** The words a user types, e.g. "connect git". */
+  readonly name: string;
+  readonly summary: string;
+  readonly usage: readonly string[];
+  readonly example: string;
+}
+
+export const COMMANDS: readonly CommandInfo[] = [
+  {
+    name: "help",
+    summary: "Show help for the CLI or a single command",
+    usage: ["saltus help [command]"],
+    example: "saltus help wrapped",
+  },
+  {
+    name: "login",
+    summary: "Sign in to your Saltus account",
+    usage: ["saltus login"],
+    example: "saltus login",
+  },
+  {
+    name: "logout",
+    summary: "Sign out and remove local credentials",
+    usage: ["saltus logout"],
+    example: "saltus logout",
+  },
+  {
+    name: "whoami",
+    summary: "Show which Saltus account you are signed in as",
+    usage: ["saltus whoami"],
+    example: "saltus whoami",
+  },
+  {
+    name: "wrapped",
+    summary: "Show your Wrapped card: a summary of your coding year",
+    usage: ["saltus wrapped"],
+    example: "saltus wrapped",
+  },
+  {
+    name: "connect git",
+    summary: "Connect local git so Saltus can read your own commits",
+    usage: ["saltus connect git"],
+    example: "saltus connect git",
+  },
+  {
+    name: "repos",
+    summary: "Choose which repositories Saltus reads",
+    usage: ["saltus repos add <path>", "saltus repos remove <path>", "saltus repos list"],
+    example: "saltus repos add .",
+  },
+  {
+    name: "tools",
+    summary: "List the developer tools Saltus can connect to",
+    usage: ["saltus tools"],
+    example: "saltus tools",
+  },
+  {
+    name: "preview",
+    summary: "Show exactly what the next sync would send, without sending it",
+    usage: ["saltus preview"],
+    example: "saltus preview",
+  },
+  {
+    name: "sync",
+    summary: "Send new commit metadata from your chosen repos to Saltus",
+    usage: ["saltus sync"],
+    example: "saltus sync",
+  },
+  {
+    name: "pause",
+    summary: "Pause syncing until you resume",
+    usage: ["saltus pause"],
+    example: "saltus pause",
+  },
+  {
+    name: "resume",
+    summary: "Resume syncing after a pause",
+    usage: ["saltus resume"],
+    example: "saltus resume",
+  },
+  {
+    name: "private",
+    summary: "Turn private mode on or off (nothing is sent while on)",
+    usage: ["saltus private on", "saltus private off"],
+    example: "saltus private on",
+  },
+  {
+    name: "journal",
+    summary: "Write and manage journal entries",
+    usage: [
+      "saltus journal add <text>",
+      "saltus journal list",
+      "saltus journal edit <id>",
+      "saltus journal rm <id>",
+    ],
+    example: 'saltus journal add "Shipped the new parser"',
+  },
+  {
+    name: "notes",
+    summary: "Show your notes",
+    usage: ["saltus notes"],
+    example: "saltus notes",
+  },
+  {
+    name: "stats",
+    summary: "Show your coding stats",
+    usage: ["saltus stats"],
+    example: "saltus stats",
+  },
+  {
+    name: "status",
+    summary: "Show sign-in, sync and privacy status",
+    usage: ["saltus status"],
+    example: "saltus status",
+  },
+  {
+    name: "forget",
+    summary: "Delete data the CLI has stored on this machine",
+    usage: ["saltus forget"],
+    example: "saltus forget",
+  },
+  {
+    name: "update",
+    summary: "Check for a newer version of the CLI",
+    usage: ["saltus update"],
+    example: "saltus update",
+  },
+];
+
+/**
+ * Finds the command matching the start of `args`.
+ * Multi-word names (e.g. "connect git") are matched before single words.
+ */
+export function findCommand(args: readonly string[]): CommandInfo | undefined {
+  const sorted = [...COMMANDS].sort((a, b) => b.name.split(" ").length - a.name.split(" ").length);
+  return sorted.find((cmd) => {
+    const words = cmd.name.split(" ");
+    return words.every((word, i) => args[i] === word);
+  });
+}

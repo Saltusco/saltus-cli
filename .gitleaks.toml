@@ -1,0 +1,14 @@
+# Gitleaks configuration for this repository.
+# Uses the built-in rule set and skips generated or third-party directories.
+title = "saltus-cli gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated and third-party files"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)dist/''',
+  '''(^|/)coverage/''',
+]
