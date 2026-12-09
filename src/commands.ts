@@ -16,13 +16,13 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "login",
-    summary: "Sign in to your Saltus account",
-    usage: ["saltus login"],
-    example: "saltus login",
+    summary: "Log in to your Saltus account from this computer",
+    usage: ["saltus login [--force] [--name <computer name>]"],
+    example: 'saltus login --name "Work laptop"',
   },
   {
     name: "logout",
-    summary: "Sign out and remove local credentials",
+    summary: "Log out: revoke this computer's key and remove it locally",
     usage: ["saltus logout"],
     example: "saltus logout",
   },
@@ -111,7 +111,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "status",
-    summary: "Show sign-in, sync and privacy status",
+    summary: "Show login, API and sync status",
     usage: ["saltus status"],
     example: "saltus status",
   },

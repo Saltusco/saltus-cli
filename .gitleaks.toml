@@ -12,3 +12,11 @@ paths = [
   '''(^|/)dist/''',
   '''(^|/)coverage/''',
 ]
+
+# Saltus CLI keys must never be committed to this repository.
+# Tests build fake keys from pieces at runtime, so no key-shaped literal exists here.
+[[rules]]
+id = "saltus-cli-key"
+description = "Saltus CLI key"
+regex = '''slt_cli_[A-Za-z0-9_-]{20,}'''
+keywords = ["slt_cli_"]

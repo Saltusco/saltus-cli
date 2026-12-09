@@ -2,7 +2,7 @@
 
 The Saltus CLI is a terminal front end to [Saltus](https://saltusco.com). It reads your own commits from local git repositories you choose and sends their metadata to Saltus, where you get your Wrapped card, journal entries, stats, summaries and exports.
 
-> **Status: early development.** `saltus wrapped` works as an offline preview. The other commands are placeholders that print "Coming soon". Nothing is sent anywhere yet.
+> **Status: early development.** `login`, `logout`, `whoami` and `status` work. `saltus wrapped` works as an offline preview. The other commands are placeholders that print "Coming soon". No commit data is sent anywhere yet.
 
 ## Install from source
 
@@ -23,7 +23,8 @@ To put `saltus` on your PATH while developing, run `npm link` (undo with `npm un
 | Command | Description |
 | --- | --- |
 | `saltus help [command]` | Show help for the CLI or a single command |
-| `saltus login` / `logout` | Sign in to or out of your Saltus account |
+| `saltus login [--force] [--name <name>]` | Log in to your Saltus account from this computer |
+| `saltus logout` | Revoke this computer's key and remove it locally |
 | `saltus whoami` | Show which account you are signed in as |
 | `saltus wrapped` | Preview your Wrapped highlights from local git (offline) |
 | `saltus connect git` | Connect local git so Saltus can read your own commits |
@@ -36,10 +37,33 @@ To put `saltus` on your PATH while developing, run `npm link` (undo with `npm un
 | `saltus journal add\|list\|edit\|rm` | Write and manage journal entries |
 | `saltus notes` | Show your notes |
 | `saltus stats` | Show your coding stats |
-| `saltus status` | Show sign-in, sync and privacy status |
+| `saltus status` | Show login, API and sync status |
 | `saltus forget <repo>\|--all` | Planned: delete the data the CLI has sent to Saltus (for one repository or everything), and its local settings |
 | `saltus update` | Check for a newer version |
 | `saltus --version` | Show the CLI version |
+
+## Logging in
+
+`saltus login` uses a device login, so you never type your password into the terminal:
+
+1. The CLI asks Saltus for a one-time code and shows it, for example `WDJB-MJHT`.
+2. It opens `https://product.saltusco.com/cli/activate?code=…` in your browser (or prints the link if it cannot). The CLI always builds this link itself.
+3. You sign in on the website, check that the code matches, and approve this computer.
+4. The CLI receives a key for this computer and saves it. It shows only the start of the key, never the whole thing.
+
+Use `--name "Work laptop"` to choose how this computer appears in Saltus (default: its hostname), and `--force` to log in again.
+
+**Where the key is stored:** a `credentials.json` file in your user config folder, readable only by you.
+
+| OS | Folder | Permissions |
+| --- | --- | --- |
+| Windows | `%APPDATA%\saltus` | inherited access removed; only your user (set with `icacls`) |
+| macOS | `~/Library/Application Support/saltus` | file `0600`, folder `0700` |
+| Linux | `$XDG_CONFIG_HOME/saltus` or `~/.config/saltus` | file `0600`, folder `0700` |
+
+**Logging out:** `saltus logout` revokes the key on the server and always deletes it from this computer, even when offline. You can also revoke any computer from the website in **Settings → Computers**, for example a laptop you no longer have.
+
+`saltus whoami` shows the account you are logged in as. `saltus status` shows whether you are logged in, without contacting the server.
 
 ## What `saltus wrapped` reads
 

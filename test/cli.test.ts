@@ -21,7 +21,7 @@ const EXPECTED = [
   "preview", "sync", "pause", "resume", "private", "journal", "notes", "stats",
   "status", "forget", "update",
 ];
-const IMPLEMENTED = new Set(["help", "wrapped"]);
+const IMPLEMENTED = new Set(["help", "wrapped", "login", "logout", "whoami", "status"]);
 
 describe("help", () => {
   it.each([[[]], [["help"]], [["--help"]], [["-h"]]])("%j lists every command", async (argv) => {

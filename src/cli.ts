@@ -1,4 +1,9 @@
+import { ApiClient } from "./api/client.js";
+import { login, logout, status, whoami, type AuthContext } from "./auth/commands.js";
+import { CredentialStore } from "./auth/store.js";
 import { COMMANDS, findCommand, type CommandInfo } from "./commands.js";
+import { resolveApiBase, type ApiBase } from "./config.js";
+import { defaultDeps, type Deps } from "./deps.js";
 import { defaultIo, type Io } from "./io.js";
 import { getVersion } from "./version.js";
 import { wrappedCommand } from "./wrapped/command.js";
@@ -42,8 +47,24 @@ function unknown(input: string, io: Io): number {
   return 1;
 }
 
-/** Runs the CLI with the given arguments (without `node` and script path). Resolves to the exit code. */
-export async function run(argv: readonly string[], io: Io = defaultIo): Promise<number> {
+function apiBaseFor(deps: Deps): ApiBase {
+  if (deps.testApiBaseUrl !== undefined) return { ok: true, url: new URL(deps.testApiBaseUrl).origin, nonDefault: true };
+  return resolveApiBase(deps.env);
+}
+
+/**
+ * Runs the CLI with the given arguments (without `node` and script path). Resolves to the exit code.
+ * `overrides` exist for tests only; the CLI binary never passes them.
+ */
+export async function run(argv: readonly string[], io: Io = defaultIo, overrides: Partial<Deps> = {}): Promise<number> {
+  const deps: Deps = { ...defaultDeps(), ...overrides };
+  const apiBase = apiBaseFor(deps);
+  if (!apiBase.ok) {
+    io.err(apiBase.error);
+    return 1;
+  }
+  if (apiBase.nonDefault) io.err(`Using a non-default Saltus API: ${apiBase.url}`);
+
   const [first, ...rest] = argv;
 
   if (first === undefined || first === "-h" || first === "--help") {
@@ -77,6 +98,20 @@ export async function run(argv: readonly string[], io: Io = defaultIo): Promise<
   }
 
   if (cmd.name === "wrapped") return wrappedCommand(io);
+
+  const version = getVersion();
+  const auth = (): AuthContext => ({
+    io,
+    api: new ApiClient(apiBase.url, version, deps.timeoutMs),
+    nonDefaultApi: apiBase.nonDefault,
+    store: new CredentialStore(deps.configDir),
+    deps,
+    version,
+  });
+  if (cmd.name === "login") return login(auth(), after);
+  if (cmd.name === "logout") return logout(auth());
+  if (cmd.name === "whoami") return whoami(auth());
+  if (cmd.name === "status") return status(auth());
 
   io.out(`saltus ${cmd.name}: Coming soon.`);
   return 0;

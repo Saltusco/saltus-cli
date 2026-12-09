@@ -1,0 +1,119 @@
+export const DEFAULT_TIMEOUT_MS = 15_000;
+
+export type ApiErrorKind = "network" | "timeout" | "redirect";
+
+/** A failure to get an HTTP response. Messages are user-friendly and never contain keys or response bodies. */
+export class ApiError extends Error {
+  constructor(readonly kind: ApiErrorKind) {
+    super(
+      kind === "network"
+        ? "Could not reach Saltus. Check your internet connection and try again."
+        : kind === "timeout"
+          ? "Saltus took too long to respond. Please try again."
+          : "Saltus answered with an unexpected redirect, so the CLI stopped. Please try again later.",
+    );
+    this.name = "ApiError";
+  }
+}
+
+export interface ApiResponse {
+  readonly status: number;
+  /** Parsed JSON body, or null if the body was empty or not JSON. */
+  readonly data: unknown;
+}
+
+export interface RequestOptions {
+  readonly body?: unknown;
+  /** Sent as a Bearer token, only ever to this client's own origin. */
+  readonly key?: string;
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * A minimal JSON client for the Saltus CLI API, built on Node's fetch.
+ * - every request has a timeout
+ * - redirects are never followed, so the key can never be forwarded to another host
+ * - the Authorization header is only attached to requests for the configured origin
+ */
+export class ApiClient {
+  readonly origin: string;
+
+  constructor(
+    baseUrl: string,
+    private readonly version: string,
+    private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  ) {
+    this.origin = new URL(baseUrl).origin;
+  }
+
+  async request(method: "GET" | "POST", path: string, options: RequestOptions = {}): Promise<ApiResponse> {
+    if (!path.startsWith("/api/v1/cli/")) throw new Error("Unexpected API path.");
+    const url = new URL(path, this.origin);
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "User-Agent": `saltus-cli/${this.version}`,
+    };
+    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    if (options.key !== undefined) {
+      if (url.origin !== this.origin) throw new Error("Refusing to send credentials to another host.");
+      headers.Authorization = `Bearer ${options.key}`;
+    }
+
+    const timeout = AbortSignal.timeout(this.timeoutMs);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+
+    const fail = (error: unknown): never => {
+      if (options.signal?.aborted) throw error; // Ctrl+C: let the caller report "Cancelled."
+      throw new ApiError(timeout.aborted ? "timeout" : "network");
+    };
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method,
+        headers,
+        body: options.body === undefined ? null : JSON.stringify(options.body),
+        redirect: "manual",
+        signal,
+      });
+    } catch (error) {
+      return fail(error);
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new ApiError("redirect");
+    }
+
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      return fail(error);
+    }
+    let data: unknown = null;
+    if (text && (response.headers.get("content-type") ?? "").includes("json")) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+    return { status: response.status, data };
+  }
+}
+
+/** Reads a field from an unknown JSON object. */
+export function field(data: unknown, name: string): unknown {
+  return typeof data === "object" && data !== null ? (data as Record<string, unknown>)[name] : undefined;
+}
+
+export function stringField(data: unknown, name: string): string | undefined {
+  const value = field(data, name);
+  return typeof value === "string" ? value : undefined;
+}
+
+export function numberField(data: unknown, name: string): number | undefined {
+  const value = field(data, name);
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
