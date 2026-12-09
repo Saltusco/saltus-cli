@@ -1,15 +1,9 @@
 import { COMMANDS, findCommand, type CommandInfo } from "./commands.js";
+import { defaultIo, type Io } from "./io.js";
 import { getVersion } from "./version.js";
+import { wrappedCommand } from "./wrapped/command.js";
 
-export interface Io {
-  out: (text: string) => void;
-  err: (text: string) => void;
-}
-
-const defaultIo: Io = {
-  out: (text) => process.stdout.write(text + "\n"),
-  err: (text) => process.stderr.write(text + "\n"),
-};
+export type { Io } from "./io.js";
 
 export function overview(): string {
   const width = Math.max(...COMMANDS.map((c) => c.name.length));
@@ -48,8 +42,8 @@ function unknown(input: string, io: Io): number {
   return 1;
 }
 
-/** Runs the CLI with the given arguments (without `node` and script path). Returns the exit code. */
-export function run(argv: readonly string[], io: Io = defaultIo): number {
+/** Runs the CLI with the given arguments (without `node` and script path). Resolves to the exit code. */
+export async function run(argv: readonly string[], io: Io = defaultIo): Promise<number> {
   const [first, ...rest] = argv;
 
   if (first === undefined || first === "-h" || first === "--help") {
@@ -81,6 +75,8 @@ export function run(argv: readonly string[], io: Io = defaultIo): number {
     io.out(commandHelp(cmd));
     return 0;
   }
+
+  if (cmd.name === "wrapped") return wrappedCommand(io);
 
   io.out(`saltus ${cmd.name}: Coming soon.`);
   return 0;

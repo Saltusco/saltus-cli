@@ -2,11 +2,11 @@
 
 The Saltus CLI is a terminal front end to [Saltus](https://saltusco.com). It reads your own commits from local git repositories you choose and sends their metadata to Saltus, where you get your Wrapped card, journal entries, stats, summaries and exports.
 
-> **Status: early development.** The commands below exist as placeholders and print "Coming soon". Nothing is read from git and nothing is sent anywhere yet.
+> **Status: early development.** `saltus wrapped` works as an offline preview. The other commands are placeholders that print "Coming soon". Nothing is sent anywhere yet.
 
 ## Install from source
 
-Requirements: Node.js 22 or newer, npm and git. Works on Windows (PowerShell and WSL), macOS and Linux.
+Requirements: Node.js 22 or newer, npm and git 2.37 or newer. Works on Windows (PowerShell and WSL), macOS and Linux.
 
 ```sh
 git clone https://github.com/Saltusco/saltus-cli.git
@@ -25,21 +25,25 @@ To put `saltus` on your PATH while developing, run `npm link` (undo with `npm un
 | `saltus help [command]` | Show help for the CLI or a single command |
 | `saltus login` / `logout` | Sign in to or out of your Saltus account |
 | `saltus whoami` | Show which account you are signed in as |
-| `saltus wrapped` | Show your Wrapped card |
+| `saltus wrapped` | Preview your Wrapped highlights from local git (offline) |
 | `saltus connect git` | Connect local git so Saltus can read your own commits |
 | `saltus repos add\|remove\|list` | Choose which repositories Saltus reads |
-| `saltus tools` | List the developer tools Saltus can connect to |
+| `saltus tools` | Show your connected sources and their status |
 | `saltus preview` | Show exactly what the next sync would send, without sending it |
 | `saltus sync` | Send new commit metadata to Saltus |
 | `saltus pause` / `resume` | Pause or resume syncing |
-| `saltus private on\|off` | Private mode: nothing is sent while it is on |
+| `saltus private on\|off <repo>` | Private mode for a repository: only times and counts are sent, never commit messages |
 | `saltus journal add\|list\|edit\|rm` | Write and manage journal entries |
 | `saltus notes` | Show your notes |
 | `saltus stats` | Show your coding stats |
 | `saltus status` | Show sign-in, sync and privacy status |
-| `saltus forget` | Delete data the CLI has stored on this machine |
+| `saltus forget <repo>\|--all` | Planned: delete the data the CLI has sent to Saltus (for one repository or everything), and its local settings |
 | `saltus update` | Check for a newer version |
 | `saltus --version` | Show the CLI version |
+
+## What `saltus wrapped` reads
+
+`saltus wrapped` reads commit metadata (dates, author emails, subjects, co-author trailers and changed-file counts) from the repositories you pick, using read-only git commands. It works offline, sends nothing and saves nothing (for now). It asks which folder to scan, which repositories to include, and which author emails are yours, then prints a short summary of your year.
 
 ## What the CLI sends, and what it never sends
 

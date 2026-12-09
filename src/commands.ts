@@ -34,7 +34,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "wrapped",
-    summary: "Show your Wrapped card: a summary of your coding year",
+    summary: "Preview your Wrapped highlights from local git (offline)",
     usage: ["saltus wrapped"],
     example: "saltus wrapped",
   },
@@ -52,7 +52,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "tools",
-    summary: "List the developer tools Saltus can connect to",
+    summary: "Show your connected sources and their status",
     usage: ["saltus tools"],
     example: "saltus tools",
   },
@@ -82,9 +82,9 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "private",
-    summary: "Turn private mode on or off (nothing is sent while on)",
-    usage: ["saltus private on", "saltus private off"],
-    example: "saltus private on",
+    summary: "Private mode for a repository: only times and counts are sent, never commit messages",
+    usage: ["saltus private on <repo>", "saltus private off <repo>"],
+    example: "saltus private on saltus-cli",
   },
   {
     name: "journal",
@@ -117,9 +117,10 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "forget",
-    summary: "Delete data the CLI has stored on this machine",
-    usage: ["saltus forget"],
-    example: "saltus forget",
+    summary:
+      "Delete the data the CLI has sent to Saltus (for one repository or everything), and its local settings (planned)",
+    usage: ["saltus forget <repo>", "saltus forget --all"],
+    example: "saltus forget saltus-cli",
   },
   {
     name: "update",
