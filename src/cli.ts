@@ -97,8 +97,6 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
     return 0;
   }
 
-  if (cmd.name === "wrapped") return wrappedCommand(io);
-
   const version = getVersion();
   const auth = (): AuthContext => ({
     io,
@@ -108,6 +106,7 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
     deps,
     version,
   });
+  if (cmd.name === "wrapped") return wrappedCommand(auth(), after);
   if (cmd.name === "login") return login(auth(), after);
   if (cmd.name === "logout") return logout(auth());
   if (cmd.name === "whoami") return whoami(auth());

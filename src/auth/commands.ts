@@ -39,7 +39,7 @@ const PATHS = {
 const USER_CODE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const MAX_POLL_FAILURES = 3;
 
-function httpProblem(status: number): string {
+export function httpProblem(status: number): string {
   if (status === 404) return MESSAGES.unavailable;
   if (status >= 500) return `Saltus is having trouble right now (HTTP ${status}). Please try again later.`;
   return `Saltus could not complete the request (HTTP ${status}). Please try again later.`;
@@ -73,7 +73,7 @@ async function withCancel(ctx: AuthContext, body: (signal: AbortSignal) => Promi
 }
 
 /** Saved credentials, but only if they belong to the API in use. */
-async function credentialsForApi(ctx: AuthContext): Promise<Credentials | null> {
+export async function credentialsForApi(ctx: AuthContext): Promise<Credentials | null> {
   const saved = await ctx.store.load();
   return saved && saved.api_base_url === ctx.api.origin ? saved : null;
 }
@@ -91,7 +91,7 @@ type MeResult =
   | { readonly kind: "forbidden" }
   | { readonly kind: "problem"; readonly message: string };
 
-async function fetchMe(ctx: AuthContext, key: string, signal: AbortSignal): Promise<MeResult> {
+export async function fetchMe(ctx: AuthContext, key: string, signal: AbortSignal): Promise<MeResult> {
   const res = await ctx.api.request("GET", PATHS.me, { key, signal });
   if (res.status === 401) return { kind: "unauthorized" };
   if (res.status === 403) return { kind: "forbidden" };
@@ -111,7 +111,7 @@ async function fetchMe(ctx: AuthContext, key: string, signal: AbortSignal): Prom
 
 // ---------------------------------------------------------------- login
 
-interface LoginOptions {
+export interface LoginOptions {
   readonly force: boolean;
   readonly name: string | undefined;
 }
@@ -147,7 +147,7 @@ export function login(ctx: AuthContext, args: readonly string[]): Promise<number
   return withCancel(ctx, (signal) => loginFlow(ctx, options, signal));
 }
 
-async function loginFlow(ctx: AuthContext, options: LoginOptions, signal: AbortSignal): Promise<number> {
+export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal: AbortSignal): Promise<number> {
   const { io, api, deps, store } = ctx;
 
   const existing = await credentialsForApi(ctx);

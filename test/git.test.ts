@@ -1,8 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { dedupeBySha, findRepos, listAuthors, readCommits, yearWindow, type Commit } from "../src/git/index.js";
-import { computeWrappedStats } from "../src/wrapped/stats.js";
+import { findRepos, readCommits, yearWindow, type Commit } from "../src/git/index.js";
+import { countAuthors } from "../src/wrapped/authors.js";
+import { buildUpload } from "../src/wrapped/payload.js";
 import { commit, createSandbox, fileUrl, git, initRepo, merge, type Sandbox } from "./helpers/fixture.js";
 
 const ME = "me@example.com";
@@ -119,7 +120,7 @@ describe("findRepos", () => {
 
 describe("readCommits", () => {
   beforeAll(async () => {
-    commits = await readCommits(repoA, Y2026, [ME]);
+    commits = await readCommits(repoA, Y2026);
   });
 
   it("excludes merge commits but keeps both sides", () => {
@@ -145,29 +146,22 @@ describe("readCommits", () => {
     expect(commits.some((c) => /^(index on|WIP on)/.test(c.subject))).toBe(false);
   });
 
-  it("parses a CRLF, multi-line, unicode message and its Co-authored-by trailers", () => {
+  it("reads only the subject of a CRLF, multi-line, unicode message", () => {
     const c = bySha(commits, sha.crlf);
     expect(c?.subject).toBe("feat(cli): add café ✨ support");
     expect(c?.authorEmail).toBe(OTHER);
-    expect(c?.coAuthors).toEqual([
-      { name: "Me Person", email: "me@example.com" },
-      { name: "Claude", email: "noreply@anthropic.com" },
-    ]);
   });
 
-  it("credits co-authored commits and marks how they are yours", () => {
-    expect(bySha(commits, sha.crlf)?.mine).toBe("co-author");
-    expect(bySha(commits, sha.first)?.mine).toBe("author"); // author email matched case-insensitively
+  it("lowercases author emails and keeps author names", () => {
+    expect(bySha(commits, sha.first)).toMatchObject({ authorEmail: ME, authorName: "Test Author" });
   });
 
   it("counts a binary file as a changed file with 0 lines", () => {
-    const c = bySha(commits, sha.crlf);
-    expect(c).toMatchObject({ filesChanged: 1, linesAdded: 0, linesRemoved: 0, extensions: ["png"] });
+    expect(bySha(commits, sha.crlf)?.files).toEqual([{ path: "assets/logo.png", added: 0, removed: 0 }]);
   });
 
   it("reads numstat for a path with spaces", () => {
-    const c = bySha(commits, sha.first);
-    expect(c).toMatchObject({ filesChanged: 1, linesAdded: 2, linesRemoved: 0, extensions: ["ts"], repo: "main repo é" });
+    expect(bySha(commits, sha.first)?.files).toEqual([{ path: "src/my file.ts", added: 2, removed: 0 }]);
   });
 
   it("keeps the author's own timezone offset", () => {
@@ -176,40 +170,40 @@ describe("readCommits", () => {
 });
 
 describe("timezone", () => {
-  it("23:30 +01:00 is night-owl time on the author's local date", () => {
-    const late = commits.filter((c) => c.sha === sha.lateNight);
-    const stats = computeWrappedStats(late, 2026);
-    expect(stats.nightOwlPercent).toBe(100);
-    expect(stats.busiestHour?.hour).toBe(23);
-    expect(stats.biggestDay?.date).toBe("2026-06-12");
+  const upload = (s: string | undefined) =>
+    buildUpload(commits.filter((c) => c.sha === s).map((c) => ({ ...c, repo: 0 })), 2026);
+
+  it("23:30 +01:00 counts at 23:00 on the author's local date (Friday 2026-06-12)", () => {
+    const u = upload(sha.lateNight);
+    expect(u.daily[162]).toBe(1); // 2026-06-12 is day 163 of the year
+    expect(u.hour_grid[4]?.[23]).toBe(1);
   });
 
-  it("00:30 +01:00 lands on the author's local date, not the UTC date", () => {
-    const stats = computeWrappedStats(commits.filter((c) => c.sha === sha.pastMidnight), 2026);
-    expect(stats.biggestDay?.date).toBe("2026-06-13");
-    expect(stats.busiestHour?.hour).toBe(0);
+  it("00:30 +01:00 lands on the author's local date (Saturday 2026-06-13), not the UTC date", () => {
+    const u = upload(sha.pastMidnight);
+    expect(u.daily[163]).toBe(1);
+    expect(u.hour_grid[5]?.[0]).toBe(1);
   });
 });
 
 describe("clones", () => {
   it("reads remote-tracking branches (--remotes)", async () => {
-    const one = await readCommits(path.join(box.root, "clones", "one"), Y2026, [ME]);
+    const one = await readCommits(path.join(box.root, "clones", "one"), Y2026);
     expect(bySha(one, sha.onlyRemote)).toBeDefined();
   });
 
-  it("de-duplicates the same SHA across two clones", async () => {
-    const one = await readCommits(path.join(box.root, "clones", "one"), Y2026, [ME]);
-    const two = await readCommits(path.join(box.root, "clones", "two"), Y2026, [ME]);
+  it("counts the same SHA once across two clones, and as one repo", async () => {
+    const one = await readCommits(path.join(box.root, "clones", "one"), Y2026);
+    const two = await readCommits(path.join(box.root, "clones", "two"), Y2026);
     expect(one.length).toBeGreaterThan(0);
-    expect(dedupeBySha([...one, ...two])).toHaveLength(one.length);
+    const single = buildUpload(one.map((c) => ({ ...c, repo: 0 })), 2026);
+    const both = buildUpload([...one.map((c) => ({ ...c, repo: 0 })), ...two.map((c) => ({ ...c, repo: 1 }))], 2026);
+    expect(both).toEqual(single);
+    expect(both.repos).toBe(1);
   });
 
-  it("listAuthors counts each SHA once across clones and lowercases emails", async () => {
-    const clones = [path.join(box.root, "clones", "one"), path.join(box.root, "clones", "two")];
-    const authors = await listAuthors(clones, Y2026);
-    const single = await listAuthors(clones[0] ?? "", Y2026);
-    expect(authors).toEqual(single);
-    expect(authors.map((a) => a.email)).toEqual([ME, OTHER]);
-    expect(authors.every((a) => a.email === a.email.toLowerCase())).toBe(true);
+  it("countAuthors lists lowercased emails, most commits first", async () => {
+    const one = await readCommits(path.join(box.root, "clones", "one"), Y2026);
+    expect(countAuthors(one).map((a) => a.email)).toEqual([ME, OTHER]);
   });
 });

@@ -15,6 +15,11 @@ export interface Deps {
   readonly now: () => number;
   readonly hostname: () => string;
   readonly timeoutMs?: number;
+  /**
+   * Asks a question and resolves to the typed answer. Unset: the CLI reads the terminal
+   * (see wrapped/command.ts). Tests set it to script the answers.
+   */
+  readonly ask?: (question: string, signal: AbortSignal) => Promise<string>;
   /** Extra cancellation signal (tests use it to simulate Ctrl+C). */
   readonly signal?: AbortSignal;
   /**

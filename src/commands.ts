@@ -34,9 +34,12 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "wrapped",
-    summary: "Preview your Wrapped highlights from local git (offline)",
-    usage: ["saltus wrapped"],
-    example: "saltus wrapped",
+    summary: "Your 2026 in commits from local git, then (if you choose) your shareable Wrapped card",
+    usage: [
+      "saltus wrapped [folders...] [--email <address>]... [--yes]",
+      "saltus wrapped --delete [--yes]",
+    ],
+    example: "saltus wrapped ~/code",
   },
   {
     name: "connect git",

@@ -46,7 +46,7 @@ export class ApiClient {
     this.origin = new URL(baseUrl).origin;
   }
 
-  async request(method: "GET" | "POST", path: string, options: RequestOptions = {}): Promise<ApiResponse> {
+  async request(method: "GET" | "POST" | "DELETE", path: string, options: RequestOptions = {}): Promise<ApiResponse> {
     if (!path.startsWith("/api/v1/cli/")) throw new Error("Unexpected API path.");
     const url = new URL(path, this.origin);
     const headers: Record<string, string> = {
