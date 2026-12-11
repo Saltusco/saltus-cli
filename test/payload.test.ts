@@ -256,12 +256,27 @@ describe("summary", () => {
     });
   });
 
+  it("night owl uses the server's hours (22:00–01:59) from the uploaded hour_grid, worded like the card", () => {
+    const at = (time: string): PayloadCommit => mk(`2026-05-04T${time}:00+05:30`);
+    // In: 22:00, 23:59, 00:00, 01:59. Out: 02:00, 04:59, 21:59, 12:00.
+    const night = buildUpload(
+      ["22:00", "23:59", "00:00", "01:59", "02:00", "04:59", "21:59", "12:00"].map(at),
+      2026,
+    );
+    expect(summarize(night).nightOwlPercent).toBe(50);
+    expect(formatTeaser(night)).toMatch(/^ {2}Night owl +50% of commits after 10pm$/m);
+    // Same numbers as the hour_grid that is uploaded.
+    const fromGrid = [22, 23, 0, 1].reduce((sum, h) => sum + night.hour_grid.reduce((a, row) => a + (row[h] ?? 0), 0), 0);
+    expect(fromGrid).toBe(4);
+  });
+
   it("teaser has no AI line; preview lists what is sent", () => {
     const teaser = formatTeaser(u);
     for (const label of ["Commits", "Longest streak", "Busiest hour", "Biggest day", "Top language", "Night owl"]) {
       expect(teaser).toContain(label);
     }
     expect(teaser).not.toMatch(/AI|co-author/i);
+    expect(teaser).toContain("Night owl       67% of commits after 10pm");
     const preview = formatPreview(u);
     for (const label of ["Total commits", "Active days", "Repos", "Lines added", "Top languages", "Top words"]) {
       expect(preview).toContain(label);

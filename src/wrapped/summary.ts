@@ -8,11 +8,14 @@ export interface Summary {
   readonly longestStreak: { readonly days: number; readonly start: string; readonly end: string } | null;
   readonly biggestDay: { readonly date: string; readonly commits: number } | null;
   readonly busiestHour: number | null;
-  /** Percent of commits made 22:00–04:59 author local time (rounded). */
+  /** Percent of commits made 22:00–01:59 author local time (rounded), as the server defines Night Owl. */
   readonly nightOwlPercent: number;
   /** Named languages only (no "Other"), most files first. */
   readonly topLanguages: readonly string[];
 }
+
+/** The server's Night Owl hours (22:00–01:59, author local time). */
+export const NIGHT_OWL_HOURS: readonly number[] = [22, 23, 0, 1];
 
 /** Index of the largest value; ties go to the earliest. */
 function argmax(values: readonly number[]): number {
@@ -32,7 +35,7 @@ export function summarize(u: WrappedUpload): Summary {
     if (run > 0 && run > (streak?.days ?? 0)) streak = { days: run, start: dateOfDay(u.year, i - run + 1), end: dateOfDay(u.year, i) };
   });
   const hours = Array.from({ length: 24 }, (_, h) => u.hour_grid.reduce((sum, row) => sum + (row[h] ?? 0), 0));
-  const night = hours.reduce((sum, n, h) => sum + (h >= 22 || h < 5 ? n : 0), 0);
+  const night = NIGHT_OWL_HOURS.reduce((sum, h) => sum + (hours[h] ?? 0), 0);
   const big = argmax(u.daily);
   return {
     totalCommits: total,
@@ -74,7 +77,7 @@ export function formatTeaser(u: WrappedUpload): string {
   if (s.busiestHour !== null) rows.push(["Busiest hour", hourRange(s.busiestHour)]);
   if (s.biggestDay) rows.push(["Biggest day", `${s.biggestDay.date} (${plural(s.biggestDay.commits, "commit")})`]);
   if (s.topLanguages[0]) rows.push(["Top language", s.topLanguages[0]]);
-  rows.push(["Night owl", `${s.nightOwlPercent}% of commits between 22:00 and 05:00`]);
+  rows.push(["Night owl", `${s.nightOwlPercent}% of commits after 10pm`]);
   return table(`Your ${u.year} in commits`, rows);
 }
 
