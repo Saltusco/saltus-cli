@@ -1,3 +1,4 @@
+import { parseArgs } from "node:util";
 import { ApiClient } from "./api/client.js";
 import { login, logout, whoami, type AuthContext } from "./auth/commands.js";
 import { CredentialStore } from "./auth/store.js";
@@ -11,11 +12,14 @@ import {
   pauseCommand,
   privateCommand,
   reposCommand,
+  scheduleCommand,
   statusCommand,
 } from "./sync/commands.js";
 import { previewCommand, syncCommand } from "./sync/engine.js";
 import { journalCommand } from "./sync/journal.js";
 import { withSession } from "./sync/session.js";
+import { runMenu } from "./menu.js";
+import { updateCommand } from "./update.js";
 import { getVersion } from "./version.js";
 import { wrappedCommand } from "./wrapped/command.js";
 
@@ -37,6 +41,7 @@ export function overview(): string {
     "  -v, --version  Show the CLI version",
     "",
     "Run `saltus help <command>` for details and an example.",
+    "Run `saltus` on its own in a terminal for a menu.",
   ].join("\n");
 }
 
@@ -58,6 +63,24 @@ function unknown(input: string, io: Io): number {
   return 1;
 }
 
+/** `saltus sync [--quiet]` or `saltus sync --schedule on|off`; null if invalid. */
+export function parseSyncArgs(args: readonly string[]): { quiet: boolean; schedule?: "on" | "off" } | null {
+  try {
+    const { values, positionals } = parseArgs({
+      args: [...args],
+      options: { quiet: { type: "boolean", default: false }, schedule: { type: "string" } },
+      strict: true,
+      allowPositionals: true,
+    });
+    if (positionals.length > 0) return null;
+    if (values.schedule === undefined) return { quiet: values.quiet };
+    if (values.schedule !== "on" && values.schedule !== "off") return null;
+    return { quiet: values.quiet, schedule: values.schedule };
+  } catch {
+    return null;
+  }
+}
+
 function apiBaseFor(deps: Deps): ApiBase {
   if (deps.testApiBaseUrl !== undefined) return { ok: true, url: new URL(deps.testApiBaseUrl).origin, nonDefault: true };
   return resolveApiBase(deps.env);
@@ -77,6 +100,12 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   if (apiBase.nonDefault) io.err(`Using a non-default Saltus API: ${apiBase.url}`);
 
   const [first, ...rest] = argv;
+
+  if (first === undefined && io.interactive) {
+    // No arguments in a terminal: a small menu. Without a terminal it falls through to plain help.
+    const chosen = await runMenu(io, deps);
+    return chosen ? run(chosen, io, overrides) : 0;
+  }
 
   if (first === undefined || first === "-h" || first === "--help") {
     io.out(overview());
@@ -126,18 +155,24 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   if (cmd.name === "repos") return withSession(auth(), (s) => reposCommand(s, after));
   if (cmd.name === "preview") return withSession(auth(), (s) => previewCommand(s));
   if (cmd.name === "sync") {
-    const quiet = after.length === 1 && after[0] === "--quiet";
-    if (after.length > 0 && !quiet) {
-      io.err("Usage: saltus sync [--quiet]");
+    const args = parseSyncArgs(after);
+    if (!args) {
+      io.err("Usage: saltus sync [--quiet]\n       saltus sync --schedule on|off");
       return 1;
     }
-    return withSession(auth(), (s) => syncCommand(s, { quiet }));
+    if (args.schedule !== undefined) {
+      const on = args.schedule === "on";
+      return withSession(auth(), (s) => scheduleCommand(s, on));
+    }
+    return withSession(auth(), (s) => syncCommand(s, { quiet: args.quiet }));
   }
   if (cmd.name === "pause") return withSession(auth(), (s) => pauseCommand(s, true));
   if (cmd.name === "resume") return withSession(auth(), (s) => pauseCommand(s, false));
   if (cmd.name === "private") return withSession(auth(), (s) => privateCommand(s, after));
   if (cmd.name === "journal") return withSession(auth(), (s) => journalCommand(s, after));
   if (cmd.name === "forget") return withSession(auth(), (s) => forgetCommand(s, after));
+
+  if (cmd.name === "update") return updateCommand(io, deps, version);
 
   io.out(`saltus ${cmd.name}: Coming soon.`);
   return 0;

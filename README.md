@@ -2,7 +2,7 @@
 
 The Saltus CLI is a terminal front end to [Saltus](https://saltusco.com). It reads your own commits from local git repositories you choose and sends their metadata to Saltus, where you get your Wrapped card, journal entries, stats, summaries and exports.
 
-> **Status: early development.** `login`, `logout`, `whoami`, `status`, `wrapped`, commit sync (`connect git`, `repos`, `preview`, `sync`, `pause`, `resume`, `private`, `forget`) and `journal` work. `tools`, `notes`, `stats` and `update` are placeholders that print "Coming soon". The hourly schedule arrives in the next update.
+> **Status: early development.** `login`, `logout`, `whoami`, `status`, `wrapped`, commit sync (`connect git`, `repos`, `preview`, `sync`, `pause`, `resume`, `private`, `forget`) and `journal` work. `update` checks npm for a newer version. `tools`, `notes` and `stats` are placeholders that print "Coming soon". Run `saltus` on its own for a small menu.
 
 ## Install from source
 
@@ -33,6 +33,7 @@ To put `saltus` on your PATH while developing, run `npm link` (undo with `npm un
 | `saltus tools` | Show your connected sources and their status |
 | `saltus preview` | Show exactly what the next sync would send, without sending it |
 | `saltus sync [--quiet]` | Send new commits (and journal entries written offline) to Saltus |
+| `saltus sync --schedule on\|off` | Sync every hour in the background (Task Scheduler, launchd, systemd or cron) |
 | `saltus pause` / `resume` | Pause or resume syncing |
 | `saltus private on\|off <repo>` | Private mode for a repository: only times and counts are sent, never commit messages |
 | `saltus journal "text"` / `list\|edit\|rm` | Write and manage journal entries (works offline) |
@@ -40,7 +41,7 @@ To put `saltus` on your PATH while developing, run `npm link` (undo with `npm un
 | `saltus stats` | Show your coding stats |
 | `saltus status` | Show login, API and sync status |
 | `saltus forget <repo>\|--all` | Delete the data the CLI has sent to Saltus (for one repository or everything), and its local settings |
-| `saltus update` | Check for a newer version |
+| `saltus update` | Check npm for a newer version and print the command to update (it never installs anything itself) |
 | `saltus --version` | Show the CLI version |
 
 ## Logging in
@@ -114,6 +115,12 @@ saltus forget --all           # delete all CLI sync data (type "forget all" to c
 - **Repos** are identified to Saltus by a random 22-character key generated on your computer, the label you choose (default: the folder name) and the host family (github, gitlab, bitbucket, azure, other or none), worked out locally from the remote. The remote URL and folder path never leave your computer.
 - **Emails:** only commits by emails you pick *and* have verified with Saltus are sent. Unverified emails get a one-time code by email; commits from an email you don't verify are never sent.
 - **Which commits:** non-merge commits on local and remote-tracking branches, authored on or after the day 60 days before you connected the repo. Each commit is sent once: the CLI remembers which SHAs Saltus has (it never decides by date), and a commit found in two clones is sent once. `connect git` runs `git fetch --quiet` first (30 s timeout, no password prompts; any failure is ignored).
+- **Hourly sync:** `saltus sync --schedule on` (or answering yes in `connect git`) installs an hourly `saltus sync --quiet` for your user only, no admin rights:
+  - **Windows:** a Task Scheduler task "Saltus sync". It starts `wscript.exe` with a small launcher (`saltus-sync.js` in the config folder) that runs node with its window hidden, so no console window flashes every hour.
+  - **macOS:** a LaunchAgent `~/Library/LaunchAgents/com.saltusco.sync.plist` (every 3600 s), loaded for your user.
+  - **Linux:** a systemd user timer `saltus-sync.timer`, or, without a systemd user session, one crontab line ending in `# saltus-sync` (no other line is touched).
+
+  It is removed by `saltus sync --schedule off`, `saltus forget --all` and `saltus logout`. `saltus status` shows whether it is installed and when it last ran, and tells you to run `saltus sync --schedule on` again if node or the CLI moved (for example after a Node upgrade). Each run respects `saltus pause`, and a lock file makes sure two syncs never overlap.
 - **Background sync:** if automatic sync is on and the last sync was over an hour ago, any `saltus` command starts `saltus sync --quiet` in the background afterwards. It never delays the command or prints anything. `saltus pause` stops it.
 - **Busy or offline:** if Saltus asks the CLI to slow down, or you're offline, nothing is lost: the rest is sent on a later sync. A commit Saltus refuses (for example a date in the future) is reported once and not retried.
 

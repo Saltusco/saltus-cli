@@ -31,6 +31,7 @@ let configDir: string;
 let api: FakeApi;
 let proxy: SwitchableProxy;
 const sha: Record<string, string> = {};
+const osCalls: string[][] = [];
 
 /** Answers keyed by a piece of the question; each answer is used once, in order. */
 type Script = [RegExp, string][];
@@ -56,6 +57,15 @@ async function cli(argv: string[], script: Script = [], extra: Partial<Deps> = {
     hostname: () => "test-box",
     timeoutMs: 5_000,
     openUrl: () => Promise.resolve(false),
+    // The hourly schedule: a mocked macOS LaunchAgent under the temp folder. No real OS command runs.
+    platform: "darwin",
+    homeDir: configDir,
+    nodePath: process.execPath,
+    cliPath: path.join(configDir, "credentials.json"), // any existing file stands in for dist/index.js
+    runCommand: (file, args) => {
+      osCalls.push([file, ...args]);
+      return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+    },
     ask: (question) => {
       asked.push(question);
       const i = queue.findIndex(([pattern]) => pattern.test(question));
@@ -191,7 +201,8 @@ describe("connect git", () => {
     // The privacy line, once, with no question attached.
     expect(r.out.split("Commit messages are used to write your notes.").length - 1).toBe(1);
     expect(r.out).toContain("Run: saltus private on <repo>");
-    expect(r.out).toContain("Scheduling arrives in the next update.");
+    expect(r.out).toContain("Hourly sync is on (LaunchAgent com.saltusco.sync).");
+    expect(osCalls.at(-1)?.slice(0, 2)).toEqual(["/bin/launchctl", "bootstrap"]);
     expect(r.out).toContain(`Commits from ${UNVERIFIED} won't be sent (not verified).`);
 
     // Repos are registered by random key, label and host only.
@@ -504,6 +515,8 @@ describe("forget and remove", () => {
     expect(sent(`DELETE ${API}/data`)).toHaveLength(1);
     expect(existsSync(path.join(configDir, "sync.json"))).toBe(false);
     expect(existsSync(path.join(configDir, "credentials.json"))).toBe(true); // login kept
+    expect(r.out).toContain("Hourly sync removed."); // forget --all also removes the schedule
+    expect(existsSync(path.join(configDir, "schedule.json"))).toBe(false);
   });
 });
 

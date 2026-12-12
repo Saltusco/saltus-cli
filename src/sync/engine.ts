@@ -1,7 +1,9 @@
 import { ApiError, field, numberField, stringField, type ApiResponse } from "../api/client.js";
 import { plural } from "../wrapped/summary.js";
 import { collectPending, type CommitPayload, type RepoPending } from "./collect.js";
+import { BACKGROUND_ENV } from "./background.js";
 import { flushJournalQueue } from "./journal.js";
+import { recordScheduledRun } from "./schedule.js";
 import { clean, loadState, localTime, PATHS, reportFailure, requireKey, SYNC_MESSAGES, updateState, type Session } from "./session.js";
 import type { RepoState, SyncState } from "./state.js";
 
@@ -206,6 +208,8 @@ export async function syncCommand(s: Session, options: SyncOptions): Promise<num
   const say = (text: string): void => {
     if (!options.quiet) io.out(text);
   };
+  // `sync --quiet` outside the after-command background sync is the scheduled run: note when it ran.
+  if (options.quiet && !deps.env[BACKGROUND_ENV]) await recordScheduledRun(deps.configDir, deps.now());
   const state = await loadState(s);
   if (!state) return 1;
   if (state.paused) {

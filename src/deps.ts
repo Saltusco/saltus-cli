@@ -2,6 +2,7 @@ import os from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { openInBrowser } from "./auth/open.js";
 import { defaultConfigDir } from "./auth/store.js";
+import type { Runner } from "./sync/schedule.js";
 
 /**
  * Things commands use from the outside world. The CLI binary always uses the
@@ -17,6 +18,17 @@ export interface Deps {
   readonly timeoutMs?: number;
   /** The folder the command runs in (journal entries look for a connected repo here). Unset: process.cwd(). */
   readonly cwd?: () => string;
+  /** Runs an OS program (schtasks, launchctl, systemctl, crontab) without a shell. Unset: execFile. Tests mock it. */
+  readonly runCommand?: Runner;
+  /** The OS the schedule is installed for. Unset: process.platform. */
+  readonly platform?: NodeJS.Platform;
+  /** The home folder (LaunchAgents, systemd user units). Unset: os.homedir(). */
+  readonly homeDir?: string;
+  /** Absolute paths the schedule runs: node and this CLI's entry file. Unset: process.execPath and dist/index.js. */
+  readonly nodePath?: string;
+  readonly cliPath?: string;
+  /** The npm registry `saltus update` asks. Unset: https://registry.npmjs.org. Tests use a local fake. */
+  readonly registryUrl?: string;
   /**
    * Asks a question and resolves to the typed answer. Unset: the CLI reads the terminal
    * (see wrapped/command.ts). Tests set it to script the answers.

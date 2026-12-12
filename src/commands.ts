@@ -73,8 +73,8 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: "sync",
     summary: "Send new commits from your connected repos (and journal entries written offline) to Saltus",
-    usage: ["saltus sync [--quiet]"],
-    example: "saltus sync",
+    usage: ["saltus sync [--quiet]", "saltus sync --schedule on|off   (sync every hour in the background)"],
+    example: "saltus sync --schedule on",
   },
   {
     name: "pause",
@@ -132,7 +132,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "update",
-    summary: "Check for a newer version of the CLI",
+    summary: "Check npm for a newer version of the CLI and show the command to update",
     usage: ["saltus update"],
     example: "saltus update",
   },

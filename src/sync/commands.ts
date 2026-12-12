@@ -8,6 +8,7 @@ import { countAuthors, EMAIL_PATTERN, isBot } from "../wrapped/authors.js";
 import { chooseRepos, pickEmails, pretickedEmails } from "../wrapped/command.js";
 import { plural } from "../wrapped/summary.js";
 import { collectPending, detectHost, IMPORT_DAYS, isoDay, tryFetch } from "./collect.js";
+import { installSchedule, METHOD_NAMES, missingPaths, readSchedule, removeSchedule, targetFrom } from "./schedule.js";
 import { noteSha256, pendingLines, registerRepo, reportSend, sendPending, totalPending } from "./engine.js";
 import {
   clean,
@@ -173,17 +174,53 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
 
   io.out("");
   const auto = await s.confirm("Sync automatically every hour? (Y/n) ", true);
-  await updateState(s, (st) => {
-    st.auto_sync = auto;
-  });
-  if (auto) {
-    // TODO(scheduling): install the hourly schedule (Task Scheduler / launchd / cron) in the next update.
-    // Until then only the choice is saved, and other saltus commands start a background sync when one is due.
-    io.out("Scheduling arrives in the next update.");
-  } else {
-    io.out("OK. Run saltus sync whenever you like.");
-  }
+  // The same code as `saltus sync --schedule on|off`. A failure is reported but the connection stands.
+  await scheduleCommand(s, auto);
+  if (!auto) io.out("Run saltus sync whenever you like.");
   return 0;
+}
+
+// ---------------------------------------------------------------- schedule
+
+/** `saltus sync --schedule on|off` (also the "Sync automatically every hour?" answer in connect git). */
+export async function scheduleCommand(s: Session, on: boolean): Promise<number> {
+  const { io, deps } = s.ctx;
+  const state = await loadState(s);
+  if (!state) return 1;
+  const target = targetFrom(deps);
+  if (on) {
+    if (!(await credentialsForApi(s.ctx))) {
+      io.err(MESSAGES.notLoggedIn);
+      return 1;
+    }
+    const result = await installSchedule(target);
+    if (!result.ok) {
+      io.err(`Couldn't turn on hourly sync: ${result.problem}.`);
+      return 1;
+    }
+    await updateState(s, (st) => {
+      st.auto_sync = true;
+    });
+    io.out(`Hourly sync is on (${METHOD_NAMES[result.method]}). Pause it any time with saltus pause.`);
+    return 0;
+  }
+  const result = await removeSchedule(target);
+  await updateState(s, (st) => {
+    st.auto_sync = false;
+  });
+  if (result.problem) {
+    io.err(`Couldn't fully remove the hourly sync: ${result.problem}.`);
+    return 1;
+  }
+  io.out("Hourly sync is off.");
+  return 0;
+}
+
+/** Removes an installed schedule (forget --all, logout). Silent when there is none. */
+export async function removeInstalledSchedule(s: Session): Promise<void> {
+  const result = await removeSchedule(targetFrom(s.ctx.deps), true);
+  if (result.removed) s.ctx.io.out("Hourly sync removed.");
+  if (result.problem) s.ctx.io.err(`Couldn't remove the hourly sync: ${result.problem}.`);
 }
 
 /** Asks for a repo's label; the folder name is the default. */
@@ -452,6 +489,21 @@ export async function privateCommand(s: Session, argv: readonly string[]): Promi
 
 // ---------------------------------------------------------------- status
 
+/** The schedule rows of `saltus status`: installed or not, last run, and broken paths. */
+export async function scheduleRows(configDir: string): Promise<[string, string][]> {
+  const record = await readSchedule(configDir);
+  if (!record) return [["Schedule", "off (turn on: saltus sync --schedule on)"]];
+  const missing = await missingPaths(record);
+  const rows: [string, string][] = [];
+  if (missing.length > 0) {
+    rows.push(["Schedule", `installed, but ${missing.join(" and ")} no longer exists, so it can't run. Run: saltus sync --schedule on`]);
+  } else {
+    rows.push(["Schedule", `on, every hour (${METHOD_NAMES[record.method]})`]);
+  }
+  rows.push(["Last run", record.last_run_at ? localTime(record.last_run_at) : "not yet"]);
+  return rows;
+}
+
 /** `saltus status`: login, API, repos, sync state and (when logged in) the server's totals. */
 export async function statusCommand(s: Session): Promise<number> {
   const { io, api, store, deps, version } = s.ctx;
@@ -502,7 +554,8 @@ export async function statusCommand(s: Session): Promise<number> {
     rows.push(["Sync", st.paused ? "paused (run saltus resume)" : "active"]);
     rows.push(["Auto sync", st.auto_sync === null ? "not set" : st.auto_sync ? "on" : "off"]);
   }
-  rows.push(["Schedule", "coming soon (next update)"]);
+  rows.push(...(await scheduleRows(deps.configDir)));
+  rows.push(["Notes & stats", "coming soon (saltus notes, saltus stats)"]);
   rows.push(...server);
   rows.push(["CLI version", version]);
   for (const [label, value] of rows) io.out(`${label.padEnd(12)}  ${value}`);
@@ -573,6 +626,7 @@ export async function forgetCommand(s: Session, argv: readonly string[]): Promis
     return 1;
   }
   await s.states.clear();
+  await removeInstalledSchedule(s);
   const n = (name: string): number => numberField(res.data, name) ?? 0;
   io.out(
     `Deleted ${plural(n("deleted_repos"), "repo")}, ${plural(n("deleted_commits"), "commit")} and ` +

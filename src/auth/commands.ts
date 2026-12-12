@@ -3,6 +3,7 @@ import { ApiError, numberField, stringField, field, type ApiClient } from "../ap
 import { activationUrl, APP_BASE_URL } from "../config.js";
 import type { Deps } from "../deps.js";
 import type { Io } from "../io.js";
+import { removeSchedule, targetFrom } from "../sync/schedule.js";
 import { maskKey, type CredentialStore, type Credentials } from "./store.js";
 
 export interface AuthContext {
@@ -339,6 +340,10 @@ export function logout(ctx: AuthContext): Promise<number> {
     // Always remove local credentials, even if the server call failed.
     await ctx.store.clear();
     ctx.io.out(MESSAGES.loggedOut);
+    // A schedule would only fail every hour without a login: remove it too (nothing runs if none is installed).
+    const schedule = await removeSchedule(targetFrom(ctx.deps), true).catch(() => ({ removed: false, problem: undefined }));
+    if (schedule.removed) ctx.io.out("Hourly sync removed.");
+    if (schedule.problem) ctx.io.err(`Couldn't remove the hourly sync: ${schedule.problem}.`);
     if (problem) ctx.io.err(`${problem} It was removed from this computer. ${SETTINGS_HINT}`);
     return 0;
   });

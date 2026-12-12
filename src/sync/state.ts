@@ -9,8 +9,8 @@ import { restrictWindowsFile } from "../auth/store.js";
  */
 export const STATE_FILE = "sync.json";
 export const LOCK_FILE = "sync.lock";
-/** A lock older than this is from a sync that died; it is taken over. */
-export const LOCK_STALE_MS = 10 * 60_000;
+/** A lock older than this is taken over even if its process still seems to exist (a hung sync). */
+export const LOCK_STALE_MS = 30 * 60_000;
 
 export type Host = "github" | "gitlab" | "bitbucket" | "azure" | "other" | "none";
 export const HOSTS: readonly Host[] = ["github", "gitlab", "bitbucket", "azure", "other", "none"];
@@ -178,19 +178,7 @@ export class StateStore {
   }
 
   async save(state: SyncState): Promise<void> {
-    const posix = this.platform !== "win32";
-    await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    if (posix) await chmod(this.dir, 0o700);
-    const temp = path.join(this.dir, `.sync-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`);
-    await writeFile(temp, JSON.stringify(state) + "\n", { mode: 0o600, flag: "wx" });
-    try {
-      if (posix) await chmod(temp, 0o600);
-      else await restrictWindowsFile(temp); // best effort, as for credentials.json
-      await renameWithRetry(temp, this.file);
-    } catch (error) {
-      await rm(temp, { force: true });
-      throw error;
-    }
+    await writePrivateFile(this.dir, STATE_FILE, JSON.stringify(state) + "\n", this.platform);
   }
 
   /**
@@ -199,7 +187,9 @@ export class StateStore {
    */
   async update(apiBaseUrl: string, change: (state: SyncState) => void): Promise<SyncState> {
     const loaded = await this.load(apiBaseUrl);
-    const state = loaded.kind === "ok" ? loaded.state : emptyState(apiBaseUrl);
+    // Never overwrite settings that belong to another Saltus API.
+    if (loaded.kind === "other-api") throw new Error(`Local sync settings belong to another Saltus API (${loaded.apiBaseUrl}).`);
+    const state = loaded.state;
     change(state);
     await this.save(state);
     return state;
@@ -210,6 +200,11 @@ export class StateStore {
   }
 
   /** Takes the sync lock; false if another sync holds it. */
+  /**
+   * Takes the sync lock, so two syncs (scheduled, background or by hand) never overlap.
+   * A lock is stale, and taken over, when the process that holds it is gone or it is
+   * older than LOCK_STALE_MS. Returns false if another live sync holds it.
+   */
   async lock(now: number): Promise<boolean> {
     const file = path.join(this.dir, LOCK_FILE);
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
@@ -221,8 +216,9 @@ export class StateStore {
         return true;
       } catch {
         try {
+          const holder = Number((await readFile(file, "utf8")).trim());
           const age = now - (await stat(file)).mtimeMs;
-          if (age < LOCK_STALE_MS) return false;
+          if (age < LOCK_STALE_MS && isAlive(holder)) return false;
           await rm(file, { force: true });
         } catch {
           // the lock vanished between the two calls: try again
@@ -232,8 +228,51 @@ export class StateStore {
     return false;
   }
 
+  /** Releases the lock, but only if this process still holds it (it may have been taken over as stale). */
   async unlock(): Promise<void> {
-    await rm(path.join(this.dir, LOCK_FILE), { force: true });
+    const file = path.join(this.dir, LOCK_FILE);
+    try {
+      if ((await readFile(file, "utf8")).trim() !== String(process.pid)) return;
+    } catch {
+      return;
+    }
+    await rm(file, { force: true });
+  }
+}
+
+/** True if a process with this id is running (a lock written by it is still held). */
+export function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0); // signal 0: only checks that the process exists
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM"; // exists, owned by someone else
+  }
+}
+
+/**
+ * Writes a file in the config folder atomically (temp file + rename) with owner-only
+ * permissions, like credentials.json: 0600 in a 0700 folder, or restricted with icacls on Windows.
+ */
+export async function writePrivateFile(
+  dir: string,
+  name: string,
+  content: string | Buffer,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  const posix = platform !== "win32";
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (posix) await chmod(dir, 0o700);
+  const temp = path.join(dir, `.${name}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`);
+  await writeFile(temp, content, { mode: 0o600, flag: "wx" });
+  try {
+    if (posix) await chmod(temp, 0o600);
+    else await restrictWindowsFile(temp); // best effort, as for credentials.json
+    await renameWithRetry(temp, path.join(dir, name));
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
   }
 }
 
