@@ -336,14 +336,16 @@ describe("status", () => {
     expect(code).toBe(0);
     expect(out).toContain("no (run saltus login)");
     expect(out).toContain(`${api.url}  (non-default)`);
-    expect(out).toContain("coming soon");
+    expect(out).toContain("Coming soon");
     expect(api.requests).toHaveLength(0); // status works offline
   });
 
   it("shows the masked key when logged in", async () => {
     await saveCredentials();
     const { out } = await cli(["status"]);
-    expect(out).toContain(`yes (key ${KEY_PREFIX}…)`);
+    expect(out).toMatch(/Logged in\s+yes/);
+    expect(out).not.toContain(KEY_PREFIX);
+    expect(out).not.toContain("slt_cli_");
   });
 });
 
