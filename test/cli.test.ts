@@ -23,7 +23,7 @@ const EXPECTED = [
 ];
 const IMPLEMENTED = new Set([
   "help", "wrapped", "login", "logout", "whoami", "status",
-  "connect git", "repos", "preview", "sync", "pause", "resume", "private", "journal", "forget",
+  "connect git", "repos", "preview", "sync", "pause", "resume", "private", "journal", "forget", "update",
 ]);
 
 describe("help", () => {
