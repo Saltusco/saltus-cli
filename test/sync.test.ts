@@ -1,10 +1,10 @@
 // Commit sync end to end: real throwaway git repos, a local fake API behind a proxy that
 // can go offline, a temporary config folder and scripted answers. No real network.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CredentialStore } from "../src/auth/store.js";
+import { CredentialStore, defaultConfigDir } from "../src/auth/store.js";
 import { run, type Io } from "../src/cli.js";
 import type { Deps } from "../src/deps.js";
 import { BACKGROUND_ENV, backgroundSyncDue, maybeStartBackgroundSync } from "../src/sync/background.js";
@@ -217,7 +217,7 @@ describe("connect git", () => {
       sha: sha.parser,
       authored_at: "2026-11-10T23:30:00-05:00", // author date, with its offset
       author_email: ME,
-      message: "feat: add parser",
+      message: "feat: add parser\n\nCo-authored-by: Bob <bob@example.com>\nCo-authored-by: Me <me@example.com>", // full message
       files_changed: 3,
       lines_added: 4,
       lines_removed: 0,
@@ -317,6 +317,48 @@ describe("sync", () => {
     const r = await cli(["sync"]);
     expect(r.out).toContain("Sent 1 commit.");
     expect(state().repos[0]?.sent).toContain(next);
+  });
+
+  it("sends the full message (subject and body), line endings normalized, capped at 2000 characters", async () => {
+    const multi = commit(alpha, {
+      email: ME,
+      date: "2026-11-23T09:00:00+00:00",
+      message: "fix: login redirect\r\n\r\nThe callback dropped the state param.\r\nNow it is kept.\r\n",
+    });
+    const long = commit(alpha, { email: ME, date: "2026-11-23T10:00:00+00:00", message: `docs: long\n\n${"é".repeat(2500)}\n` });
+    const before = commitsSent().length;
+    await cli(["sync"]);
+    const sentNow = commitsSent().slice(before);
+    expect(sentNow.find((c) => c.sha === multi)?.message).toBe("fix: login redirect\n\nThe callback dropped the state param.\nNow it is kept.");
+    const longMessage = sentNow.find((c) => c.sha === long)?.message ?? "";
+    expect(Array.from(longMessage)).toHaveLength(2000);
+    expect(longMessage.startsWith("docs: long\n\né")).toBe(true);
+  });
+
+  it("says once per repo when commits are skipped because the repo uses SHA-256", async () => {
+    const repo = path.join(box.root, "code-sha256", "modern");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init", "-q", "--object-format=sha256", "-b", "main"]);
+    commit(repo, { email: ME, date: "2026-11-23T11:00:00+00:00", message: "feat: one\n" });
+    commit(repo, { email: ME, date: "2026-11-23T12:00:00+00:00", message: "feat: two\n" });
+    const store = new StateStore(configDir);
+    await store.update(proxy.url, (s) => {
+      s.repos.push({ repo_key: "S".repeat(22), label: "modern", path: repo, host: "none", private: false, import_from: "2026-10-02", sent: [], skipped: [], rejected: {} });
+    });
+    try {
+      const line = 'Skipped 2 commits in "modern": it uses SHA-256 commit ids, which Saltus doesn\'t accept yet.';
+      const preview = await cli(["preview"]);
+      expect(preview.out).toContain(line);
+      const first = await cli(["sync"]);
+      expect(first.err.split(line).length - 1).toBe(1);
+      expect(commitsSent().some((c) => c.repo_key === "S".repeat(22))).toBe(false);
+      const second = await cli(["sync"]);
+      expect(second.err).not.toContain("SHA-256");
+    } finally {
+      await store.update(proxy.url, (s) => {
+        s.repos = s.repos.filter((r) => r.label !== "modern");
+      });
+    }
   });
 
   it("--quiet prints nothing on success", async () => {
@@ -536,6 +578,13 @@ describe("background sync trigger", () => {
   it("backgroundSyncDue matches the rules", () => {
     expect(backgroundSyncDue(due(), NOW)).toBe(true);
     expect(backgroundSyncDue(due((s) => (s.paused = true)), NOW)).toBe(false);
+  });
+});
+
+describe("test isolation", () => {
+  it("the default config folder is a temporary one, never the real one", () => {
+    expect(defaultConfigDir()).toContain("saltus home");
+    expect(defaultConfigDir().startsWith(tmpdir())).toBe(true);
   });
 });
 

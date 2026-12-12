@@ -8,7 +8,7 @@ import { countAuthors, EMAIL_PATTERN, isBot } from "../wrapped/authors.js";
 import { chooseRepos, pickEmails, pretickedEmails } from "../wrapped/command.js";
 import { plural } from "../wrapped/summary.js";
 import { collectPending, detectHost, IMPORT_DAYS, isoDay, tryFetch } from "./collect.js";
-import { pendingLines, registerRepo, reportSend, sendPending, totalPending } from "./engine.js";
+import { noteSha256, pendingLines, registerRepo, reportSend, sendPending, totalPending } from "./engine.js";
 import {
   clean,
   detailOf,
@@ -145,6 +145,7 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
     io.out("No verified emails, so no commits will be sent. Run saltus connect git again to verify one.");
   } else {
     const pending = await collectPending(state, new Set(emails), deps.now());
+    await noteSha256(s, pending);
     const total = totalPending(pending);
     if (total === 0) io.out(`No commits of yours from the last ${IMPORT_DAYS} days to import.`);
     else {

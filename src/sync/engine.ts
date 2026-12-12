@@ -134,6 +134,22 @@ export async function sendPending(s: Session, key: string, pending: readonly Rep
   return result;
 }
 
+/** The one line shown when a repo's commits are skipped because it uses SHA-256 ids. */
+export function sha256Line(label: string, count: number): string {
+  return `Skipped ${plural(count, "commit")} in "${label}": it uses SHA-256 commit ids, which Saltus doesn't accept yet.`;
+}
+
+/** Prints the SHA-256 line once per repo (ever), and remembers that it did. */
+export async function noteSha256(s: Session, pending: readonly RepoPending[]): Promise<void> {
+  const fresh = pending.filter((p) => p.unsupported > 0 && !p.repo.sha256_noted);
+  if (fresh.length === 0) return;
+  for (const p of fresh) s.ctx.io.err(sha256Line(p.repo.label, p.unsupported));
+  const keys = new Set(fresh.map((p) => p.repo.repo_key));
+  await updateState(s, (st) => {
+    for (const r of st.repos) if (keys.has(r.repo_key)) r.sha256_noted = true;
+  });
+}
+
 /** One line per repo: "  saltus-cli  12 commits". */
 export function pendingLines(pending: readonly RepoPending[]): string[] {
   const width = Math.max(0, ...pending.map((p) => p.repo.label.length));
@@ -248,6 +264,7 @@ async function syncLocked(
     const emails = new Set(state.emails.filter((e) => verified.has(e)));
     const pending = await collectPending(state, emails, deps.now());
     for (const p of pending) if (p.unreadable && !options.quiet) s.ctx.io.err(`Can't read ${p.repo.label}: the folder was moved or deleted.`);
+    if (!options.quiet) await noteSha256(s, pending);
     if (totalPending(pending) === 0) say("Nothing new to send.");
     else {
       const result = await sendPending(s, key, pending);
@@ -279,20 +296,21 @@ export async function previewCommand(s: Session): Promise<number> {
   io.out(total === 0 ? "The next sync would send no commits." : `The next sync would send ${plural(total, "commit")}:`);
   for (const [i, line] of pendingLines(pending).entries()) {
     const p = pending[i];
-    if (!p || (total === 0 && !p.unreadable)) continue;
+    if (!p || (total === 0 && !p.unreadable && p.unsupported === 0)) continue;
     io.out(line);
+    if (p.unsupported > 0) io.out(`      ${sha256Line(p.repo.label, p.unsupported)}`);
     if (p.commits.length === 0) continue;
     if (p.repo.private) {
       io.out("      messages hidden");
       continue;
     }
-    for (const c of p.commits.slice(-5).reverse()) io.out(`      ${clean(c.message ?? "", 72)}`);
+    for (const c of p.commits.slice(-5).reverse()) io.out(`      ${clean((c.message ?? "").split("\n")[0] ?? "", 72)}`);
   }
   if (state.emails.length === 0) io.out("No verified commit emails yet, so no commits can be sent. Run: saltus connect git");
   if (state.journal_queue.length > 0) {
     io.out(`It would also send ${plural(state.journal_queue.length, "journal entry", "journal entries")} written offline.`);
   }
   if (state.paused) io.out("Sync is paused, so nothing will be sent until you run saltus resume.");
-  io.out("Sent with each commit: its id, author time, your email, the counts of files and lines changed, file extensions, co-author emails and (unless private) the first line of its message. Never file names, code or folder paths.");
+  io.out("Sent with each commit: its id, author time, your email, the counts of files and lines changed, file extensions, co-author emails and (unless private) its full message, up to 2,000 characters. Never file names, code or folder paths.");
   return 0;
 }

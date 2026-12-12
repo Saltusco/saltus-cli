@@ -31,6 +31,8 @@ export interface RepoState {
   skipped: string[];
   /** SHAs Saltus rejected, with the reason (shown once, never retried). */
   rejected: Record<string, string>;
+  /** Set once the user was told this repo's SHA-256 commits can't be synced. */
+  sha256_noted?: true;
 }
 
 export interface JournalDraft {
@@ -102,6 +104,7 @@ function parseRepo(v: unknown): RepoState | null {
     sent: strings(v.sent),
     skipped: strings(v.skipped),
     rejected,
+    ...(v.sha256_noted === true ? { sha256_noted: true as const } : {}),
   };
 }
 

@@ -135,7 +135,7 @@ Run inside a connected repository, an entry also records that repo, the current 
 
 **Wrapped:** only your Wrapped totals, when you confirm the upload (see the list above).
 
-**Commit sync, per commit:** its SHA, author time with timezone offset, your (verified) author email, how many files and lines changed, file-extension counts (for example `.ts: 3`), co-author emails from `Co-authored-by:` lines and, unless the repo is private, the first line of its message (up to 2,000 characters). Commit messages are used to write your notes.
+**Commit sync, per commit:** its SHA, author time with timezone offset, your (verified) author email, how many files and lines changed, file-extension counts (for example `.ts: 3`), co-author emails from `Co-authored-by:` lines and, unless the repo is private, its full message, subject and body (up to 2,000 characters). Commit messages are used to write your notes.
 
 **Journal:** the entries you write, with their tags, time and (inside a connected repo) its key, branch and last SHA.
 

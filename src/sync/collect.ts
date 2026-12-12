@@ -107,7 +107,7 @@ export function extensionCounts(files: readonly { readonly path: string }[]): Re
   return Object.fromEntries(top);
 }
 
-/** The first `max` characters (whole code points) of a commit subject. */
+/** The first `max` characters (whole code points) of a commit message. */
 export function clip(text: string, max = MAX_MESSAGE_CHARS): string {
   const chars = Array.from(text);
   return chars.length <= max ? text : chars.slice(0, max).join("");
@@ -115,15 +115,27 @@ export function clip(text: string, max = MAX_MESSAGE_CHARS): string {
 
 const TRAILER_MARKER = "\x1eSALTUSCO";
 
-/** Co-authored-by emails per SHA, for the commits in `window`. */
-export async function readCoauthors(repoPath: string, window: DateWindow): Promise<Map<string, string[]>> {
+/** What sync reads per commit on top of the shared (Wrapped) log reader. */
+export interface CommitExtras {
+  /** The full message (subject and body), CRLF normalized, trailing whitespace removed. */
+  readonly message: string;
+  readonly coauthors: readonly string[];
+}
+
+/** Normalizes a raw commit message (%B): LF line endings, no leading blank lines or trailing whitespace. */
+export function normalizeMessage(raw: string): string {
+  return raw.replace(/\r\n?/g, "\n").replace(/^\n+/, "").trimEnd();
+}
+
+/** The full message and Co-authored-by emails per SHA, for the commits in `window`. */
+export async function readExtras(repoPath: string, window: DateWindow): Promise<Map<string, CommitExtras>> {
   const out = await runGit(repoPath, [
     "log", "--branches", "--remotes", "--no-merges", "-z",
-    "--format=%x1eSALTUSCO%x00%H%x00%(trailers:key=Co-authored-by,valueonly,separator=%x1f)",
+    "--format=%x1eSALTUSCO%x00%H%x00%(trailers:key=Co-authored-by,valueonly,separator=%x1f)%x00%B",
     ...gitDateArgs(window), "--",
   ]);
   const tokens = out.split("\0");
-  const result = new Map<string, string[]>();
+  const result = new Map<string, CommitExtras>();
   for (let i = 0; i < tokens.length; i++) {
     if ((tokens[i] ?? "").replace(/^\n+/, "") !== TRAILER_MARKER) continue;
     const sha = tokens[i + 1] ?? "";
@@ -131,20 +143,26 @@ export async function readCoauthors(repoPath: string, window: DateWindow): Promi
       .split("\x1f")
       .map((v) => /<([^<>\s@]+@[^<>\s@]+)>/.exec(v)?.[1]?.toLowerCase())
       .filter((e): e is string => e !== undefined);
-    if (emails.length > 0) result.set(sha, [...new Set(emails)]);
-    i += 2;
+    result.set(sha, { message: normalizeMessage(tokens[i + 3] ?? ""), coauthors: [...new Set(emails)] });
+    i += 3;
   }
   return result;
 }
 
-export function toPayload(c: Commit, isPrivate: boolean, coauthors: readonly string[]): CommitPayload {
+/**
+ * One commit as sent. `extras` holds the full message and co-authors; without it
+ * (if that git call failed) the subject from the shared reader is used.
+ */
+export function toPayload(c: Commit, isPrivate: boolean, extras: CommitExtras | undefined): CommitPayload {
+  const message = extras?.message || c.subject;
+  const coauthors = extras?.coauthors ?? [];
   const added = c.files.reduce((n, f) => n + f.added, 0);
   const removed = c.files.reduce((n, f) => n + f.removed, 0);
   return {
     sha: c.sha,
     authored_at: c.authorDate,
     author_email: c.authorEmail,
-    ...(isPrivate || !c.subject ? {} : { message: clip(c.subject) }),
+    ...(isPrivate || !message ? {} : { message: clip(message) }),
     files_changed: c.files.length,
     lines_added: added,
     lines_removed: removed,
@@ -175,17 +193,17 @@ export async function collectPending(state: SyncState, emails: ReadonlySet<strin
     const unsupported = mine.filter((c) => !SHA1.test(c.sha)).length;
     const fresh = mine.filter((c) => SHA1.test(c.sha));
     for (const c of fresh) handled.add(c.sha);
-    let coauthors = new Map<string, string[]>();
+    let extras = new Map<string, CommitExtras>();
     if (fresh.length > 0) {
       try {
-        coauthors = await readCoauthors(repo.path, window);
+        extras = await readExtras(repo.path, window);
       } catch {
-        // co-authors are optional
+        // fall back to the subject line and no co-authors
       }
     }
     const payloads = fresh
       .sort((a, b) => Date.parse(a.authorDate) - Date.parse(b.authorDate))
-      .map((c) => toPayload(c, repo.private, coauthors.get(c.sha) ?? []));
+      .map((c) => toPayload(c, repo.private, extras.get(c.sha)));
     result.push({ repo, commits: payloads, unreadable: false, unsupported });
   }
   return result;
