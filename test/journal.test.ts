@@ -199,6 +199,23 @@ describe("journal", () => {
     expect(api.requests.filter((q) => q.method === "DELETE")).toHaveLength(1);
   });
 
+  it("list shows times in this computer's time zone (here UTC+05:30)", async () => {
+    const saved = process.env.TZ;
+    process.env.TZ = "Asia/Kolkata";
+    try {
+      api.routes.set(`GET ${JOURNAL}?limit=20`, {
+        status: 200,
+        body: { entries: [{ id: 7, text: "Late fix", written_at: "2026-11-30T09:00:00+01:00", tags: [], private: false }] },
+      });
+      const list = await cli(["journal", "list"]);
+      expect(list.out).toMatch(/^7\s+2026-11-30 13:30\s+Late fix$/m); // 08:00 UTC = 13:30 in India
+      expect(list.out).not.toContain("09:00");
+    } finally {
+      if (saved === undefined) Reflect.deleteProperty(process.env, "TZ");
+      else process.env.TZ = saved;
+    }
+  });
+
   it("edits and removes a queued entry locally", async () => {
     await new CredentialStore(configDir).clear();
     await cli(["journal", "first draft"]);

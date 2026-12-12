@@ -9,6 +9,7 @@ import { run, type Io } from "../src/cli.js";
 import type { Deps } from "../src/deps.js";
 import { BACKGROUND_ENV, backgroundSyncDue, maybeStartBackgroundSync } from "../src/sync/background.js";
 import { extensionCounts, hostFromUrl } from "../src/sync/collect.js";
+import { HOURLY_ON_MESSAGE } from "../src/sync/commands.js";
 import { batches, MAX_BATCH } from "../src/sync/engine.js";
 import { emptyState, StateStore, type SyncState } from "../src/sync/state.js";
 import { startFakeApi, type FakeApi, type RecordedRequest } from "./helpers/fakeApi.js";
@@ -185,6 +186,8 @@ describe("connect git", () => {
     const r = await cli(
       ["connect", "git", path.join(box.root, "code")],
       [
+        [/Which repositories\?/, ""], // Enter alone: no default, asked again
+        [/Which repositories\?/, "all"],
         [/Label for .*alpha/, ""], // default: the folder name
         [/Label for .*beta/, "work"],
         [/Type numbers to tick/, UNVERIFIED], // tick my other email too
@@ -192,16 +195,19 @@ describe("connect git", () => {
         [/Code for me2@example.com/, "000000"], // wrong code
         [/Code for me2@example.com/, ""], // skip
         [/Upload them\?/, ""],
-        [/Sync automatically every hour\?/, "y"],
       ],
     );
+    expect(r.out).toMatch(/Found 2 repositories:\s+1\. alpha\s+2\. beta/);
+    expect(r.err).toContain("Type the numbers of the repositories to connect (1 to 2), or all.");
+    expect(r.asked.filter((q) => /Which repositories/.test(q))).toHaveLength(2);
+    expect(r.asked.some((q) => /every hour/i.test(q))).toBe(false); // hourly sync is not a question
     expect(r.err).toContain("That code is wrong or expired.");
     expect(r.code).toBe(0);
 
     // The privacy line, once, with no question attached.
     expect(r.out.split("Commit messages are used to write your notes.").length - 1).toBe(1);
     expect(r.out).toContain("Run: saltus private on <repo>");
-    expect(r.out).toContain("Hourly sync is on (LaunchAgent com.saltusco.sync).");
+    expect(r.out).toContain(HOURLY_ON_MESSAGE);
     expect(osCalls.at(-1)?.slice(0, 2)).toEqual(["/bin/launchctl", "bootstrap"]);
     expect(r.out).toContain(`Commits from ${UNVERIFIED} won't be sent (not verified).`);
 

@@ -9,6 +9,7 @@ import { run, type Io } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 import type { Deps } from "../src/deps.js";
 import { menuKey } from "../src/menu.js";
+import { HOURLY_ON_MESSAGE } from "../src/sync/commands.js";
 import {
   CRON_MARKER,
   cronLine,
@@ -306,7 +307,7 @@ describe("saltus sync --schedule, status, logout", () => {
     const deps = { platform: "darwin" as const, runCommand: os.run };
     const on = await cli(["sync", "--schedule", "on"], deps);
     expect(on.code).toBe(0);
-    expect(on.out).toContain("Hourly sync is on (LaunchAgent com.saltusco.sync).");
+    expect(on.out).toContain(HOURLY_ON_MESSAGE);
     const state = await new StateStore(path.join(dir, "config")).read();
     expect(state?.auto_sync).toBe(true);
 

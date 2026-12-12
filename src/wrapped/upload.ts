@@ -1,4 +1,4 @@
-import { field, numberField, stringField, type ApiResponse } from "../api/client.js";
+import { detailText, field, numberField, stringField, type ApiResponse } from "../api/client.js";
 import { credentialsForApi, httpProblem, loginFlow, MESSAGES, type AuthContext } from "../auth/commands.js";
 import { APP_BASE_URL } from "../config.js";
 import { WRAPPED_YEAR } from "./allowlist.js";
@@ -56,7 +56,7 @@ async function fail(s: Session, res: ApiResponse): Promise<number> {
   else if (res.status === 404 || res.status === 503) io.err(WRAPPED_MESSAGES.unavailable);
   else if (res.status === 413 || res.status === 422) io.err(WRAPPED_MESSAGES.rejected(rejectionCode(res.data)));
   else if (res.status === 429) io.err(WRAPPED_MESSAGES.rateLimited);
-  else io.err(httpProblem(res.status));
+  else io.err(httpProblem(res.status, detailText(res.data)));
   return 1;
 }
 

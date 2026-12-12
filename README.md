@@ -102,7 +102,7 @@ saltus wrapped --delete        # asks first; add --yes to skip the question
 ## Commit sync
 
 ```sh
-saltus connect git ~/code     # pick repos, label them, pick and verify your emails, import 60 days
+saltus connect git ~/code     # pick repos, label them, pick and verify your emails, import 60 days, sync hourly
 saltus preview                # exactly what the next sync would send; sends nothing
 saltus sync                   # send new commits now
 saltus private on <repo>      # never send that repo's commit messages (and clear stored ones)
@@ -115,7 +115,7 @@ saltus forget --all           # delete all CLI sync data (type "forget all" to c
 - **Repos** are identified to Saltus by a random 22-character key generated on your computer, the label you choose (default: the folder name) and the host family (github, gitlab, bitbucket, azure, other or none), worked out locally from the remote. The remote URL and folder path never leave your computer.
 - **Emails:** only commits by emails you pick *and* have verified with Saltus are sent. Unverified emails get a one-time code by email; commits from an email you don't verify are never sent.
 - **Which commits:** non-merge commits on local and remote-tracking branches, authored on or after the day 60 days before you connected the repo. Each commit is sent once: the CLI remembers which SHAs Saltus has (it never decides by date), and a commit found in two clones is sent once. `connect git` runs `git fetch --quiet` first (30 s timeout, no password prompts; any failure is ignored).
-- **Hourly sync:** `saltus sync --schedule on` (or answering yes in `connect git`) installs an hourly `saltus sync --quiet` for your user only, no admin rights:
+- **Hourly sync:** `connect git` turns it on by default (`saltus sync --schedule on` does the same; `--schedule off` turns it off). It installs an hourly `saltus sync --quiet` for your user only, no admin rights:
   - **Windows:** a Task Scheduler task "Saltus sync". It starts `wscript.exe` with a small launcher (`saltus-sync.js` in the config folder) that runs node with its window hidden, so no console window flashes every hour.
   - **macOS:** a LaunchAgent `~/Library/LaunchAgents/com.saltusco.sync.plist` (every 3600 s), loaded for your user.
   - **Linux:** a systemd user timer `saltus-sync.timer`, or, without a systemd user session, one crontab line ending in `# saltus-sync` (no other line is touched).

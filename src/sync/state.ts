@@ -54,7 +54,7 @@ export interface SyncState {
   /** Commit emails the user picked and verified. Commits by any other email are never sent. */
   emails: string[];
   paused: boolean;
-  /** Answer to "Sync automatically every hour?"; null if never asked. */
+  /** Whether hourly sync is on (connect git turns it on; --schedule on/off changes it); null if never set. */
   auto_sync: boolean | null;
   /** Last sync that reached Saltus (ISO). */
   last_sync_at: string | null;

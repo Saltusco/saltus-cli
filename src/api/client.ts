@@ -108,6 +108,16 @@ export class ApiClient {
   }
 }
 
+/**
+ * The server's `detail` message (a string, or an object with `message` or `code`),
+ * with control characters (terminal escapes) removed. "" if there is none.
+ */
+export function detailText(data: unknown, max = 200): string {
+  const detail = field(data, "detail");
+  const text = typeof detail === "string" ? detail : (stringField(detail, "message") ?? stringField(detail, "code") ?? "");
+  return text.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
 /** Reads a field from an unknown JSON object. */
 export function field(data: unknown, name: string): unknown {
   return typeof data === "object" && data !== null ? (data as Record<string, unknown>)[name] : undefined;

@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { ApiError, numberField, stringField, field, type ApiClient } from "../api/client.js";
+import { ApiError, detailText, numberField, stringField, field, type ApiClient } from "../api/client.js";
 import { activationUrl, APP_BASE_URL } from "../config.js";
 import type { Deps } from "../deps.js";
 import type { Io } from "../io.js";
@@ -40,10 +40,14 @@ const PATHS = {
 const USER_CODE = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/;
 const MAX_POLL_FAILURES = 3;
 
-export function httpProblem(status: number): string {
+/**
+ * A failed response in words. Only server errors (5xx) say "try again later"; for any other
+ * 4xx the server's own detail message is shown, because trying again won't change it.
+ */
+export function httpProblem(status: number, detail = ""): string {
   if (status === 404) return MESSAGES.unavailable;
   if (status >= 500) return `Saltus is having trouble right now (HTTP ${status}). Please try again later.`;
-  return `Saltus could not complete the request (HTTP ${status}). Please try again later.`;
+  return detail ? `Saltus refused the request: ${detail}` : `Saltus refused the request (HTTP ${status}).`;
 }
 
 function isAbort(error: unknown): boolean {
@@ -96,7 +100,7 @@ export async function fetchMe(ctx: AuthContext, key: string, signal: AbortSignal
   const res = await ctx.api.request("GET", PATHS.me, { key, signal });
   if (res.status === 401) return { kind: "unauthorized" };
   if (res.status === 403) return { kind: "forbidden" };
-  if (res.status !== 200) return { kind: "problem", message: httpProblem(res.status) };
+  if (res.status !== 200) return { kind: "problem", message: httpProblem(res.status, detailText(res.data)) };
   const username = stringField(res.data, "username");
   if (!username) return { kind: "problem", message: MESSAGES.badResponse };
   return {
@@ -178,7 +182,7 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
     return 1;
   }
   if (start.status !== 200 && start.status !== 201) {
-    io.err(httpProblem(start.status));
+    io.err(httpProblem(start.status, detailText(start.data)));
     return 1;
   }
   const deviceCode = stringField(start.data, "device_code");
@@ -225,7 +229,7 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
     }
     if (res.status >= 500 && ++failures < MAX_POLL_FAILURES) continue;
     if (res.status !== 200) {
-      io.err(httpProblem(res.status));
+      io.err(httpProblem(res.status, detailText(res.data)));
       return 1;
     }
     failures = 0;

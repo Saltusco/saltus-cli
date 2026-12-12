@@ -7,7 +7,7 @@ import { credentialsForApi, fetchMe, MESSAGES, type AuthContext } from "../auth/
 import { findRepos, readCommits, runGit, yearWindow, type Commit, type RepoInfo } from "../git/index.js";
 import type { Io } from "../io.js";
 import { WRAPPED_YEAR } from "./allowlist.js";
-import { countAuthors, EMAIL_PATTERN, isBot, parseSelection, parseToggleAnswer, type AuthorCount } from "./authors.js";
+import { countAuthors, EMAIL_PATTERN, isBot, parseSelection, parseToggleAnswer, pickerQuestion, type AuthorCount } from "./authors.js";
 import { buildUpload, totalCommits, type PayloadCommit } from "./payload.js";
 import { formatTeaser, plural } from "./summary.js";
 import { deleteFlow, uploadFlow, type Session } from "./upload.js";
@@ -113,7 +113,7 @@ export async function pickEmails(ask: Ask, io: Io, authors: readonly AuthorCount
     });
     if (hidden > 0) io.out(`  ...and ${plural(hidden, "other author")} with fewer commits. Type an email to add one.`);
     const answer = parseToggleAnswer(
-      await ask("Type numbers to tick or untick (e.g. 2 or 1,3), an email to add, or press Enter to confirm: "),
+      await ask(pickerQuestion(shown.length, shown[0] !== undefined && ticked.has(shown[0].email))),
       shown.length,
     );
     if (answer.kind === "confirm") {
@@ -147,7 +147,7 @@ async function askUntil<T>(ask: Ask, io: Io, question: string, parse: (answer: s
 }
 
 /** Repositories from folder arguments (all of them), or picked interactively. Null after printing why. */
-export async function chooseRepos(ask: Ask, io: Io, folders: readonly string[]): Promise<RepoInfo[] | null> {
+async function chooseRepos(ask: Ask, io: Io, folders: readonly string[]): Promise<RepoInfo[] | null> {
   if (folders.length > 0) {
     const byPath = new Map<string, RepoInfo>();
     for (const folder of folders) {

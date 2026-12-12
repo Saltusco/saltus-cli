@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
+import { stat } from "node:fs/promises";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { ApiError, field, numberField, stringField } from "../api/client.js";
 import { credentialsForApi, fetchMe, loginFlow, MESSAGES } from "../auth/commands.js";
-import { maskKey } from "../auth/store.js";
-import { readCommits, type Commit, type RepoInfo } from "../git/index.js";
-import { countAuthors, EMAIL_PATTERN, isBot } from "../wrapped/authors.js";
-import { chooseRepos, pickEmails, pretickedEmails } from "../wrapped/command.js";
+import { findRepos, readCommits, type Commit, type RepoInfo } from "../git/index.js";
+import { countAuthors, EMAIL_PATTERN, isBot, parseSelection } from "../wrapped/authors.js";
+import { pickEmails, pretickedEmails } from "../wrapped/command.js";
 import { plural } from "../wrapped/summary.js";
 import { collectPending, detectHost, IMPORT_DAYS, isoDay, tryFetch } from "./collect.js";
 import { installSchedule, METHOD_NAMES, missingPaths, readSchedule, removeSchedule, targetFrom } from "./schedule.js";
@@ -77,7 +78,7 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
   const key = await keyOrLogin(s);
   if (!key) return 1;
 
-  const found = await chooseRepos(s.ask, io, argv);
+  const found = await pickRepos(s, argv);
   if (!found) return 1;
 
   // Labels and hosts for the repos that are new.
@@ -173,16 +174,18 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
   }
 
   io.out("");
-  const auto = await s.confirm("Sync automatically every hour? (Y/n) ", true);
-  // The same code as `saltus sync --schedule on|off`. A failure is reported but the connection stands.
-  await scheduleCommand(s, auto);
-  if (!auto) io.out("Run saltus sync whenever you like.");
+  // Hourly sync is on by default (no question): the same code as `saltus sync --schedule on`.
+  // If it can't be installed, scheduleCommand says so and connecting still succeeds.
+  await scheduleCommand(s, true);
   return 0;
 }
 
 // ---------------------------------------------------------------- schedule
 
-/** `saltus sync --schedule on|off` (also the "Sync automatically every hour?" answer in connect git). */
+export const HOURLY_ON_MESSAGE =
+  "Hourly sync is on: new commits are sent in the background every hour while your computer is on, so your journal stays up to date. To turn it off: saltus sync --schedule off";
+
+/** `saltus sync --schedule on|off`. connect git turns it on by default. */
 export async function scheduleCommand(s: Session, on: boolean): Promise<number> {
   const { io, deps } = s.ctx;
   const state = await loadState(s);
@@ -195,13 +198,13 @@ export async function scheduleCommand(s: Session, on: boolean): Promise<number> 
     }
     const result = await installSchedule(target);
     if (!result.ok) {
-      io.err(`Couldn't turn on hourly sync: ${result.problem}.`);
+      io.err(`Hourly sync could not be turned on: ${result.problem}. Run saltus sync whenever you like, or try again with: saltus sync --schedule on`);
       return 1;
     }
     await updateState(s, (st) => {
       st.auto_sync = true;
     });
-    io.out(`Hourly sync is on (${METHOD_NAMES[result.method]}). Pause it any time with saltus pause.`);
+    io.out(HOURLY_ON_MESSAGE);
     return 0;
   }
   const result = await removeSchedule(target);
@@ -221,6 +224,67 @@ export async function removeInstalledSchedule(s: Session): Promise<void> {
   const result = await removeSchedule(targetFrom(s.ctx.deps), true);
   if (result.removed) s.ctx.io.out("Hourly sync removed.");
   if (result.problem) s.ctx.io.err(`Couldn't remove the hourly sync: ${result.problem}.`);
+}
+
+async function isDirectory(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export const PICK_REPOS_QUESTION = "Which repositories? (e.g. 1,3 or 2-4, or all): ";
+
+/**
+ * Finds repositories (the Wrapped finder) in the given folders, or in a folder you type, and
+ * lets you pick. With more than one, the numbered list is always shown and there is no default:
+ * Enter alone asks again; "all" picks every one. Null after printing why.
+ */
+async function pickRepos(s: Session, folders: readonly string[]): Promise<RepoInfo[] | null> {
+  const { io } = s.ctx;
+  const byPath = new Map<string, RepoInfo>();
+  let base: string;
+  if (folders.length > 0) {
+    for (const folder of folders) {
+      const full = path.resolve(folder);
+      if (!(await isDirectory(full))) {
+        io.err(`Not a folder: ${folder}`);
+        return null;
+      }
+      for (const repo of await findRepos(full)) byPath.set(repo.path, repo);
+    }
+    base = folders.length === 1 ? path.resolve(folders[0] ?? ".") : process.cwd();
+  } else {
+    const suggested = path.dirname(process.cwd());
+    for (;;) {
+      const answer = (await s.ask(`Folder to scan [${suggested}]: `)).trim();
+      base = path.resolve(answer === "" ? suggested : answer);
+      if (await isDirectory(base)) break;
+      io.err("That folder does not exist. Try again.");
+    }
+    io.out("Looking for git repositories...");
+    for (const repo of await findRepos(base)) byPath.set(repo.path, repo);
+  }
+  const repos = [...byPath.values()];
+  if (repos.length === 0) {
+    io.out("No git repositories found there (searched 3 levels down).");
+    return null;
+  }
+  const name = (r: RepoInfo): string =>
+    `${path.relative(base, r.path) || r.name}${r.shallow ? "  (shallow clone: history incomplete)" : ""}`;
+  if (repos.length === 1 && repos[0]) {
+    io.out(`Found 1 repository: ${name(repos[0])}`);
+    return repos;
+  }
+  io.out(`Found ${repos.length} repositories:`);
+  repos.forEach((r, i) => io.out(`  ${String(i + 1).padStart(2)}. ${name(r)}`));
+  for (;;) {
+    const answer = (await s.ask(PICK_REPOS_QUESTION)).trim();
+    const picks = answer === "" ? null : parseSelection(answer, repos.length, false);
+    if (picks) return picks.map((i) => repos[i]).filter((r): r is RepoInfo => r !== undefined);
+    io.err(`Type the numbers of the repositories to connect (1 to ${repos.length}), or all.`);
+  }
 }
 
 /** Asks for a repo's label; the folder name is the default. */
@@ -270,10 +334,23 @@ async function chooseEmails(s: Session, key: string, state: SyncState, picked: r
   return verified;
 }
 
+export const GITHUB_NOREPLY_MESSAGE =
+  "GitHub noreply addresses can't receive a code. They count automatically if that GitHub account is connected to your Saltus account at saltusco.com.";
+
+/** A GitHub noreply address (name@users.noreply.github.com or 123+name@…). */
+export function isGithubNoreply(email: string): boolean {
+  return email.toLowerCase().endsWith("@users.noreply.github.com");
+}
+
 /** POST /emails, then asks for the emailed code. True once verified. */
 async function verifyEmail(s: Session, key: string, email: string): Promise<boolean> {
   const { io, api } = s.ctx;
   if (!EMAIL_PATTERN.test(email)) return false;
+  if (isGithubNoreply(email)) {
+    // No mailbox behind it, so no code can arrive: don't ask Saltus to send one.
+    io.out(GITHUB_NOREPLY_MESSAGE);
+    return false;
+  }
   const start = await api.request("POST", PATHS.emails, { key, body: { email }, signal: s.signal });
   if (start.status !== 200 && start.status !== 201) {
     await reportFailure(s, start);
@@ -509,19 +586,20 @@ export async function statusCommand(s: Session): Promise<number> {
   const { io, api, store, deps, version } = s.ctx;
   const saved = await store.load();
   const credentials = saved && saved.api_base_url === api.origin ? saved : null;
-  const rows: [string, string][] = [
-    [
-      "Logged in",
-      !saved ? "no (run saltus login)" : credentials ? `yes (key ${maskKey(credentials)})` : "no (the saved login is for a different Saltus API)",
-    ],
-    ["API", `${api.origin}${s.ctx.nonDefaultApi ? "  (non-default)" : ""}`],
-  ];
+  // Never any part of the key: only whether you're logged in, and as which computer.
+  let loggedIn = !saved ? "no (run saltus login)" : credentials ? "yes" : "no (the saved login is for a different Saltus API)";
+  let account: string | null = null;
   const server: [string, string][] = [];
+  let notesIncludeCli = false;
   if (credentials) {
     try {
       const me = await fetchMe(s.ctx, credentials.key, s.signal);
-      if (me.kind === "ok") rows.push(["Account", `${clean(me.me.username, 60)}${me.me.email ? ` (${clean(me.me.email, 100)})` : ""}`]);
-      else if (me.kind === "unauthorized") rows.push(["Account", MESSAGES.loginRevoked]);
+      if (me.kind === "ok") {
+        loggedIn = `yes, as ${clean(me.me.deviceName ?? "this computer", 100)}`;
+        account = `${clean(me.me.username, 60)}${me.me.email ? ` (${clean(me.me.email, 100)})` : ""}`;
+      } else if (me.kind === "unauthorized") {
+        loggedIn = "no (your login expired or was revoked: run saltus login)";
+      }
       const res = await api.request("GET", PATHS.status, { key: credentials.key, signal: s.signal });
       if (res.status === 200) {
         const n = (name: string): number => numberField(res.data, name) ?? 0;
@@ -530,13 +608,16 @@ export async function statusCommand(s: Session): Promise<number> {
           `${plural(n("repo_count"), "repo")}, ${plural(n("commit_count"), "commit")}, ${plural(n("journal_count"), "journal entry", "journal entries")}`,
         ]);
         server.push(["Last upload", localTime(stringField(res.data, "last_upload_at") ?? null)]);
-        if (field(res.data, "notes_include_cli") === false) server.push(["Notes", "CLI commits are not used in your notes yet"]);
+        notesIncludeCli = field(res.data, "notes_include_cli") === true;
       }
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       server.push(["On Saltus", "could not reach Saltus"]);
     }
   }
+  const rows: [string, string][] = [["Logged in", loggedIn]];
+  if (account) rows.push(["Account", account]);
+  rows.push(["API", `${api.origin}${s.ctx.nonDefaultApi ? "  (non-default)" : ""}`]);
 
   const loaded = await s.states.load(api.origin);
   if (loaded.kind === "other-api") {
@@ -555,11 +636,17 @@ export async function statusCommand(s: Session): Promise<number> {
     rows.push(["Auto sync", st.auto_sync === null ? "not set" : st.auto_sync ? "on" : "off"]);
   }
   rows.push(...(await scheduleRows(deps.configDir)));
-  rows.push(["Notes & stats", "coming soon (saltus notes, saltus stats)"]);
+  rows.push(["Notes", notesIncludeCli ? "CLI commits are in your notes." : "CLI commits aren't in your notes yet. Coming soon."]);
   rows.push(...server);
   rows.push(["CLI version", version]);
-  for (const [label, value] of rows) io.out(`${label.padEnd(12)}  ${value}`);
+  for (const line of alignRows(rows)) io.out(line);
   return 0;
+}
+
+/** Two columns, the values lined up after the longest label. */
+export function alignRows(rows: readonly (readonly [string, string])[]): string[] {
+  const width = Math.max(...rows.map(([label]) => label.length));
+  return rows.map(([label, value]) => `${label.padEnd(width)}  ${value}`);
 }
 
 // ---------------------------------------------------------------- forget

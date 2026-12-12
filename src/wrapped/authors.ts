@@ -49,6 +49,17 @@ export function parseSelection(input: string, count: number, emptyMeansAll: bool
   return picked.size > 0 ? [...picked].sort((a, b) => a - b) : null;
 }
 
+/**
+ * The "which commits are yours?" question, with an example that fits the list:
+ * one email can only be ticked or unticked, two get "e.g. 2", three or more "e.g. 2 or 1,3".
+ */
+export function pickerQuestion(count: number, firstTicked: boolean): string {
+  if (count === 0) return "Type an email to add, or press Enter to confirm: ";
+  if (count === 1) return `Press Enter to confirm, or type 1 to ${firstTicked ? "untick" : "tick"} (or an email to add): `;
+  const example = count === 2 ? "e.g. 2" : "e.g. 2 or 1,3";
+  return `Type numbers to tick or untick (${example}), an email to add, or press Enter to confirm: `;
+}
+
 export type ToggleAnswer =
   | { readonly kind: "confirm" }
   | { readonly kind: "toggle"; readonly indexes: readonly number[] }

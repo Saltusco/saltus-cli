@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { ApiError, field, stringField, type ApiResponse } from "../api/client.js";
 import { credentialsForApi } from "../auth/commands.js";
 import { repoHere } from "./collect.js";
-import { clean, detailOf, isoWithOffset, loadState, PATHS, reportFailure, requireKey, updateState, type Session } from "./session.js";
+import { clean, detailOf, isoWithOffset, loadState, localTime, PATHS, reportFailure, requireKey, updateState, type Session } from "./session.js";
 import type { JournalDraft } from "./state.js";
 
 export const MAX_TEXT = 2000;
@@ -85,7 +85,7 @@ export async function flushJournalQueue(s: Session, key: string): Promise<FlushR
       await dropDraft(s, d.client_id);
     } else if (result === "refused") {
       await dropDraft(s, d.client_id);
-      s.ctx.io.err(`A journal entry from ${d.written_at.slice(0, 10)} was refused and removed: ${detailOf(res) || "invalid entry"}`);
+      s.ctx.io.err(`A journal entry from ${localTime(d.written_at)} was refused and removed: ${detailOf(res) || "invalid entry"}`);
     } else if (result === "unavailable") {
       break; // journal not enabled yet: keep them for later
     } else {
@@ -225,7 +225,8 @@ function entryId(entry: unknown): string | null {
 function entryLine(id: string, writtenAt: string, tags: readonly string[], isPrivate: boolean, text: string, note = ""): string {
   const tagText = tags.length > 0 ? `  ${tags.map((t) => `#${clean(t, 30)}`).join(" ")}` : "";
   const lock = isPrivate ? "  (private)" : "";
-  return `${id.padEnd(10)}  ${clean(writtenAt, 32).slice(0, 16).replace("T", " ")}  ${clean(text, 70)}${tagText}${lock}${note}`;
+  const when = localTime(writtenAt); // this computer's time zone, like saltus status
+  return `${id.padEnd(10)}  ${when === "never" ? "".padEnd(16) : when}  ${clean(text, 70)}${tagText}${lock}${note}`;
 }
 
 async function listEntries(s: Session): Promise<number> {

@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline/promises";
-import { ApiError, field, stringField, type ApiResponse } from "../api/client.js";
+import { ApiError, detailText, type ApiResponse } from "../api/client.js";
 import { credentialsForApi, httpProblem, MESSAGES, type AuthContext } from "../auth/commands.js";
 import type { Ask } from "../wrapped/command.js";
 import { StateStore, type SyncState } from "./state.js";
@@ -46,9 +46,7 @@ export function clean(text: string, max = 200): string {
 
 /** A server `detail` message, made safe to print. */
 export function detailOf(res: ApiResponse): string {
-  const detail = field(res.data, "detail");
-  if (typeof detail === "string") return clean(detail);
-  return clean(stringField(detail, "message") ?? stringField(detail, "code") ?? "");
+  return detailText(res.data);
 }
 
 /** Prints a friendly message for a failed request. 401 also removes the dead login. */
@@ -59,9 +57,8 @@ export async function reportFailure(s: Session, res: ApiResponse): Promise<void>
     io.err(MESSAGES.loginRevoked);
   } else if (res.status === 403) io.err(MESSAGES.forbidden);
   else if (res.status === 429) io.err(SYNC_MESSAGES.rateLimited);
-  else if (res.status === 422 || res.status === 409) io.err(`Saltus refused this: ${detailOf(res) || `HTTP ${res.status}`}`);
   else if (res.status === 404) io.err(SYNC_MESSAGES.unavailable);
-  else io.err(httpProblem(res.status));
+  else io.err(httpProblem(res.status, detailOf(res))); // 4xx: the server's reason; 5xx: try again later
 }
 
 /** The saved key for this API, or null after telling the user to log in. */
