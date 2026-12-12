@@ -47,7 +47,7 @@ function isCredentials(value: unknown): value is Credentials {
 }
 
 /** Limits a file to the current Windows user: removes inherited access and grants only this user. */
-function restrictWindowsFile(file: string): Promise<boolean> {
+export function restrictWindowsFile(file: string): Promise<boolean> {
   const user = os.userInfo().username;
   const principal = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${user}` : user;
   const icacls = path.win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe");

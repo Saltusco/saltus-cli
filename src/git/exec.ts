@@ -38,20 +38,22 @@ export class GitError extends Error {
   }
 }
 
-function gitEnv(): NodeJS.ProcessEnv {
+function gitEnv(extra: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv {
   // Compare upper-cased: environment variable names are case-insensitive on Windows.
   const kept = Object.entries(process.env).filter(([key]) => !REDIRECTING_ENV.includes(key.toUpperCase()));
-  return { ...Object.fromEntries(kept), GIT_TERMINAL_PROMPT: "0" };
+  return { ...Object.fromEntries(kept), ...extra, GIT_TERMINAL_PROMPT: "0" };
 }
 
 /**
  * Runs git with an argument array (never through a shell) in `cwd` and returns stdout.
- * Callers must only pass read-only git commands.
+ * Callers must only pass read-only git commands (the one exception is `git fetch` in sync/collect.ts).
+ * `extraEnv` adds variables; it can never turn git's password prompt back on.
  */
 export function runGit(
   cwd: string,
   args: readonly string[],
   timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
+  extraEnv: Readonly<Record<string, string>> = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -59,7 +61,7 @@ export function runGit(
       [...SAFE_ARGS, ...args],
       {
         cwd,
-        env: gitEnv(),
+        env: gitEnv(extraEnv),
         timeout: timeoutMs,
         maxBuffer: 512 * 1024 * 1024,
         windowsHide: true,

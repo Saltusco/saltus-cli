@@ -43,15 +43,20 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "connect git",
-    summary: "Connect local git so Saltus can read your own commits",
-    usage: ["saltus connect git"],
-    example: "saltus connect git",
+    summary: "Connect local git repositories: pick repos and emails, import the last 60 days",
+    usage: ["saltus connect git [folders...]"],
+    example: "saltus connect git ~/code",
   },
   {
     name: "repos",
-    summary: "Choose which repositories Saltus reads",
-    usage: ["saltus repos add <path>", "saltus repos remove <path>", "saltus repos list"],
-    example: "saltus repos add .",
+    summary: "List, rename or remove your connected repositories",
+    usage: [
+      "saltus repos add [folders...]   (same as saltus connect git)",
+      "saltus repos remove <repo>       (also deletes its synced commits)",
+      "saltus repos list",
+      "saltus repos rename <repo> <label>",
+    ],
+    example: "saltus repos rename saltus-cli cli",
   },
   {
     name: "tools",
@@ -67,8 +72,8 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "sync",
-    summary: "Send new commit metadata from your chosen repos to Saltus",
-    usage: ["saltus sync"],
+    summary: "Send new commits from your connected repos (and journal entries written offline) to Saltus",
+    usage: ["saltus sync [--quiet]"],
     example: "saltus sync",
   },
   {
@@ -86,19 +91,20 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: "private",
     summary: "Private mode for a repository: only times and counts are sent, never commit messages",
-    usage: ["saltus private on <repo>", "saltus private off <repo>"],
+    usage: ["saltus private on <repo> [--yes]", "saltus private off <repo>"],
     example: "saltus private on saltus-cli",
   },
   {
     name: "journal",
-    summary: "Write and manage journal entries",
+    summary: "Write and manage journal entries (saved locally first, so they work offline)",
     usage: [
-      "saltus journal add <text>",
+      'saltus journal "<text>" [--tag <tag>]... [--private]',
+      'saltus journal add "<text>" [--tag <tag>]... [--private]',
       "saltus journal list",
-      "saltus journal edit <id>",
-      "saltus journal rm <id>",
+      'saltus journal edit <id> ["<new text>"] [--tag <tag>]... [--private | --public]',
+      "saltus journal rm <id> [--yes]",
     ],
-    example: 'saltus journal add "Shipped the new parser"',
+    example: 'saltus journal "Shipped the new parser" --tag release',
   },
   {
     name: "notes",
@@ -114,14 +120,13 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "status",
-    summary: "Show login, API and sync status",
+    summary: "Show login, repos, last sync, unsent commits and the CLI version",
     usage: ["saltus status"],
     example: "saltus status",
   },
   {
     name: "forget",
-    summary:
-      "Delete the data the CLI has sent to Saltus (for one repository or everything), and its local settings (planned)",
+    summary: "Delete the data the CLI has sent to Saltus (for one repository or everything), and its local settings",
     usage: ["saltus forget <repo>", "saltus forget --all"],
     example: "saltus forget saltus-cli",
   },

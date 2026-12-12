@@ -59,7 +59,7 @@ export function authorsToShow(authors: readonly AuthorCount[], preticked: Readon
   return [...top, ...extra];
 }
 
-type Ask = (question: string) => Promise<string>;
+export type Ask = (question: string) => Promise<string>;
 
 async function isDirectory(p: string): Promise<boolean> {
   try {
@@ -78,7 +78,7 @@ async function gitEmail(cwd: string, scope: "--global" | "--local"): Promise<str
 }
 
 /** Emails to pre-tick: git config user.email (global and each repo's local config) and the Saltus account email. */
-async function pretickedEmails(ctx: AuthContext, repos: readonly RepoInfo[], signal: AbortSignal): Promise<Set<string>> {
+export async function pretickedEmails(ctx: AuthContext, repos: readonly RepoInfo[], signal: AbortSignal): Promise<Set<string>> {
   const emails = new Set<string>();
   const first = repos[0];
   if (first) {
@@ -102,7 +102,7 @@ async function pretickedEmails(ctx: AuthContext, repos: readonly RepoInfo[], sig
 }
 
 /** "Which commits are yours?": toggle authors by number, then confirm. */
-async function pickEmails(ask: Ask, io: Io, authors: readonly AuthorCount[], preticked: ReadonlySet<string>): Promise<string[]> {
+export async function pickEmails(ask: Ask, io: Io, authors: readonly AuthorCount[], preticked: ReadonlySet<string>): Promise<string[]> {
   const shown = authorsToShow(authors, preticked);
   const ticked = new Set(shown.filter((a) => preticked.has(a.email)).map((a) => a.email));
   const hidden = authors.length - shown.length;
@@ -147,7 +147,7 @@ async function askUntil<T>(ask: Ask, io: Io, question: string, parse: (answer: s
 }
 
 /** Repositories from folder arguments (all of them), or picked interactively. Null after printing why. */
-async function chooseRepos(ask: Ask, io: Io, folders: readonly string[]): Promise<RepoInfo[] | null> {
+export async function chooseRepos(ask: Ask, io: Io, folders: readonly string[]): Promise<RepoInfo[] | null> {
   if (folders.length > 0) {
     const byPath = new Map<string, RepoInfo>();
     for (const folder of folders) {

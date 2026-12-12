@@ -15,6 +15,8 @@ export interface Deps {
   readonly now: () => number;
   readonly hostname: () => string;
   readonly timeoutMs?: number;
+  /** The folder the command runs in (journal entries look for a connected repo here). Unset: process.cwd(). */
+  readonly cwd?: () => string;
   /**
    * Asks a question and resolves to the typed answer. Unset: the CLI reads the terminal
    * (see wrapped/command.ts). Tests set it to script the answers.

@@ -20,6 +20,8 @@ export interface ApiResponse {
   readonly status: number;
   /** Parsed JSON body, or null if the body was empty or not JSON. */
   readonly data: unknown;
+  /** Seconds from a numeric Retry-After header (sent with 429), if present. */
+  readonly retryAfterSeconds?: number;
 }
 
 export interface RequestOptions {
@@ -46,7 +48,7 @@ export class ApiClient {
     this.origin = new URL(baseUrl).origin;
   }
 
-  async request(method: "GET" | "POST" | "DELETE", path: string, options: RequestOptions = {}): Promise<ApiResponse> {
+  async request(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, options: RequestOptions = {}): Promise<ApiResponse> {
     if (!path.startsWith("/api/v1/cli/")) throw new Error("Unexpected API path.");
     const url = new URL(path, this.origin);
     const headers: Record<string, string> = {
@@ -99,7 +101,10 @@ export class ApiClient {
         data = null;
       }
     }
-    return { status: response.status, data };
+    const retryAfter = response.headers.get("retry-after") ?? "";
+    return /^\d{1,6}$/.test(retryAfter)
+      ? { status: response.status, data, retryAfterSeconds: Number(retryAfter) }
+      : { status: response.status, data };
   }
 }
 

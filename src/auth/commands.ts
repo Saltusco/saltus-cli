@@ -343,22 +343,3 @@ export function logout(ctx: AuthContext): Promise<number> {
     return 0;
   });
 }
-
-// ---------------------------------------------------------------- status
-
-export async function status(ctx: AuthContext): Promise<number> {
-  const saved = await ctx.store.load();
-  const loggedIn = !saved
-    ? "no (run saltus login)"
-    : saved.api_base_url === ctx.api.origin
-      ? `yes (key ${maskKey(saved)})`
-      : "no (the saved login is for a different Saltus API)";
-  const rows: [string, string][] = [
-    ["Logged in", loggedIn],
-    ["API", `${ctx.api.origin}${ctx.nonDefaultApi ? "  (non-default)" : ""}`],
-    ["Sync", "coming soon"],
-    ["Private mode", "coming soon"],
-  ];
-  for (const [label, value] of rows) ctx.io.out(`${label.padEnd(12)}  ${value}`);
-  return 0;
-}

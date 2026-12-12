@@ -1,10 +1,21 @@
 import { ApiClient } from "./api/client.js";
-import { login, logout, status, whoami, type AuthContext } from "./auth/commands.js";
+import { login, logout, whoami, type AuthContext } from "./auth/commands.js";
 import { CredentialStore } from "./auth/store.js";
 import { COMMANDS, findCommand, type CommandInfo } from "./commands.js";
 import { resolveApiBase, type ApiBase } from "./config.js";
 import { defaultDeps, type Deps } from "./deps.js";
 import { defaultIo, type Io } from "./io.js";
+import {
+  connectCommand,
+  forgetCommand,
+  pauseCommand,
+  privateCommand,
+  reposCommand,
+  statusCommand,
+} from "./sync/commands.js";
+import { previewCommand, syncCommand } from "./sync/engine.js";
+import { journalCommand } from "./sync/journal.js";
+import { withSession } from "./sync/session.js";
 import { getVersion } from "./version.js";
 import { wrappedCommand } from "./wrapped/command.js";
 
@@ -110,7 +121,23 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   if (cmd.name === "login") return login(auth(), after);
   if (cmd.name === "logout") return logout(auth());
   if (cmd.name === "whoami") return whoami(auth());
-  if (cmd.name === "status") return status(auth());
+  if (cmd.name === "status") return withSession(auth(), (s) => statusCommand(s));
+  if (cmd.name === "connect git") return withSession(auth(), (s) => connectCommand(s, after));
+  if (cmd.name === "repos") return withSession(auth(), (s) => reposCommand(s, after));
+  if (cmd.name === "preview") return withSession(auth(), (s) => previewCommand(s));
+  if (cmd.name === "sync") {
+    const quiet = after.length === 1 && after[0] === "--quiet";
+    if (after.length > 0 && !quiet) {
+      io.err("Usage: saltus sync [--quiet]");
+      return 1;
+    }
+    return withSession(auth(), (s) => syncCommand(s, { quiet }));
+  }
+  if (cmd.name === "pause") return withSession(auth(), (s) => pauseCommand(s, true));
+  if (cmd.name === "resume") return withSession(auth(), (s) => pauseCommand(s, false));
+  if (cmd.name === "private") return withSession(auth(), (s) => privateCommand(s, after));
+  if (cmd.name === "journal") return withSession(auth(), (s) => journalCommand(s, after));
+  if (cmd.name === "forget") return withSession(auth(), (s) => forgetCommand(s, after));
 
   io.out(`saltus ${cmd.name}: Coming soon.`);
   return 0;
