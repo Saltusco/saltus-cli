@@ -258,14 +258,9 @@ async function syncLocked(
   say: (text: string) => void,
 ): Promise<number> {
   const { deps } = s.ctx;
-  const journal = await flushJournalQueue(s, key);
-  if (journal.sent > 0) say(`Sent ${plural(journal.sent, "journal entry", "journal entries")}.`);
-  if (journal.stopped === "rate-limited") return 0;
-  if (journal.stopped === "failed") return 1;
-
-  let reached = journal.sent > 0;
   if (state.repos.length > 0) {
-    // The website controls the repos: follow its labels, private mode and removals first.
+    // The website controls the repos: follow its labels, private mode and removals first,
+    // before anything is sent (a repo made private there must not have a journal branch sent).
     const { res } = await reconcileRepos(s, key);
     if (res.status === 401 || res.status === 403 || res.status === 429) {
       if (res.status === 429) await rateLimited(s, res);
@@ -275,6 +270,13 @@ async function syncLocked(
     if (!options.quiet) await printRemoved(s);
     state = (await loadState(s)) ?? state;
   }
+
+  const journal = await flushJournalQueue(s, key);
+  if (journal.sent > 0) say(`Sent ${plural(journal.sent, "journal entry", "journal entries")}.`);
+  if (journal.stopped === "rate-limited") return 0;
+  if (journal.stopped === "failed") return 1;
+
+  let reached = journal.sent > 0;
   if (state.repos.length > 0) {
     const verified = await verifiedEmails(s, key);
     if (!verified) return 1;

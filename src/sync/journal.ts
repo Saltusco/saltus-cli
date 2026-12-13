@@ -38,13 +38,18 @@ function normalizeTags(raw: readonly string[]): string[] {
   return [...new Set(raw.map((t) => t.trim().replace(/^#/, "")).filter((t) => t.length > 0))];
 }
 
-function draftBody(d: JournalDraft): Record<string, unknown> {
+/**
+ * The POST /journal body. A private repo's branch is never sent. Privacy is checked at send
+ * time, so an entry queued before its repo was made private doesn't send the branch either.
+ */
+function draftBody(d: JournalDraft, privateRepos: ReadonlySet<string>): Record<string, unknown> {
+  const hideBranch = d.repo_key !== undefined && privateRepos.has(d.repo_key);
   return {
     client_id: d.client_id,
     text: d.text,
     written_at: d.written_at,
     ...(d.repo_key ? { repo_key: d.repo_key } : {}),
-    ...(d.branch ? { branch: d.branch } : {}),
+    ...(d.branch && !hideBranch ? { branch: d.branch } : {}),
     ...(d.last_sha ? { last_sha: d.last_sha } : {}),
     tags: d.tags,
     private: d.private,
@@ -55,7 +60,9 @@ type PostResult = "sent" | "refused" | "unavailable" | "rate-limited" | "failed"
 
 /** POST /journal for one queued entry. Idempotent on client_id, so a retry never duplicates. */
 async function postDraft(s: Session, key: string, d: JournalDraft): Promise<{ result: PostResult; res: ApiResponse }> {
-  const res = await s.ctx.api.request("POST", PATHS.journal, { key, body: draftBody(d), signal: s.signal });
+  const state = await s.states.read();
+  const privateRepos = new Set((state?.repos ?? []).filter((r) => r.private).map((r) => r.repo_key));
+  const res = await s.ctx.api.request("POST", PATHS.journal, { key, body: draftBody(d, privateRepos), signal: s.signal });
   if (res.status === 200 || res.status === 201) return { result: "sent", res };
   if (res.status === 422) return { result: "refused", res };
   if (res.status === 404) return { result: "unavailable", res };
@@ -166,7 +173,7 @@ async function writeEntry(s: Session, argv: readonly string[]): Promise<number> 
     text,
     written_at: isoWithOffset(deps.now()),
     ...(here ? { repo_key: here.repo.repo_key } : {}),
-    ...(here?.branch ? { branch: here.branch } : {}),
+    ...(here?.branch && !here.repo.private ? { branch: here.branch } : {}), // never kept for a private repo
     ...(here?.lastSha ? { last_sha: here.lastSha } : {}),
     tags,
     private: args.private === true,

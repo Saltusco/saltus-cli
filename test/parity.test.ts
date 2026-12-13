@@ -1,7 +1,6 @@
 // Checks the CLI's copies of the server allowlists against the server's own file,
-// when a checkout of the backend sits next to this repository. Skipped otherwise.
-import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+// when SALTUS_BACKEND_DIR names a checkout of the backend. Skipped when it is unset.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   LANGUAGES,
@@ -15,8 +14,9 @@ import {
   WRAPPED_YEAR,
 } from "../src/wrapped/allowlist.js";
 
-const SERVER_FILE = fileURLToPath(new URL("../../saltus-backend-main/cli_wrapped.py", import.meta.url));
-const available = existsSync(SERVER_FILE);
+const BACKEND_DIR = process.env.SALTUS_BACKEND_DIR ?? "";
+const SERVER_FILE = `${BACKEND_DIR}/cli_wrapped.py`;
+const available = BACKEND_DIR !== "";
 
 function tripleQuoted(py: string, name: string): string[] {
   const match = new RegExp(`^${name} = \\w+\\("""([\\s\\S]*?)"""`, "m").exec(py);

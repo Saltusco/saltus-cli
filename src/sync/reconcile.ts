@@ -40,12 +40,13 @@ export function parseServerRepos(res: ApiResponse): Map<string, ServerRepo> | nu
   return out;
 }
 
-function withoutRepo(d: JournalDraft): JournalDraft {
+/** The draft without its removed repo. If that repo was private, its branch goes too. */
+function withoutRepo(d: JournalDraft, wasPrivate: boolean): JournalDraft {
   return {
     client_id: d.client_id,
     text: d.text,
     written_at: d.written_at,
-    ...(d.branch ? { branch: d.branch } : {}),
+    ...(d.branch && !wasPrivate ? { branch: d.branch } : {}),
     ...(d.last_sha ? { last_sha: d.last_sha } : {}),
     tags: d.tags,
     private: d.private,
@@ -78,9 +79,12 @@ export async function applyServerRepos(s: Session, server: ReadonlyMap<string, S
 function dropRepos(st: SyncState, gone: ReadonlySet<string>): string[] {
   const removed = st.repos.filter((r) => gone.has(r.repo_key)).map((r) => r.label);
   if (removed.length === 0) return removed;
+  const privateGone = new Set(st.repos.filter((r) => gone.has(r.repo_key) && r.private).map((r) => r.repo_key));
   st.repos = st.repos.filter((r) => !gone.has(r.repo_key));
   // Offline journal entries keep their text, but no longer point at a removed repo.
-  st.journal_queue = st.journal_queue.map((d) => (d.repo_key && gone.has(d.repo_key) ? withoutRepo(d) : d));
+  st.journal_queue = st.journal_queue.map((d) =>
+    d.repo_key && gone.has(d.repo_key) ? withoutRepo(d, privateGone.has(d.repo_key)) : d,
+  );
   st.removed_notices = [...st.removed_notices, ...removed];
   return removed;
 }

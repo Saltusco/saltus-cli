@@ -1,4 +1,33 @@
 export const DEFAULT_TIMEOUT_MS = 15_000;
+/** The most of a response body the CLI reads (API and npm registry). Anything larger is dropped. */
+export const MAX_RESPONSE_BYTES = 1024 * 1024;
+
+/**
+ * Reads a response body as UTF-8 text, at most `max` bytes. Returns null, and stops reading, as
+ * soon as the body (or its declared Content-Length) is larger than that.
+ */
+export async function readCapped(response: Response, max: number = MAX_RESPONSE_BYTES): Promise<string | null> {
+  const declared = Number(response.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > max) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
 
 export type ApiErrorKind = "network" | "timeout" | "redirect";
 
@@ -87,9 +116,10 @@ export class ApiClient {
       throw new ApiError("redirect");
     }
 
+    // A body over MAX_RESPONSE_BYTES is not read further; it counts as no (or unusable) data.
     let text: string;
     try {
-      text = await response.text();
+      text = (await readCapped(response)) ?? "";
     } catch (error) {
       return fail(error);
     }

@@ -1,3 +1,4 @@
+import { readCapped } from "./api/client.js";
 import type { Deps } from "./deps.js";
 import type { Io } from "./io.js";
 
@@ -57,8 +58,10 @@ export async function updateCommand(io: Io, deps: Deps, version: string): Promis
       await res.body?.cancel().catch(() => undefined);
       return quietly();
     }
-    const data = (await res.json()) as { version?: unknown };
-    latest = typeof data.version === "string" ? data.version : undefined;
+    const text = await readCapped(res);
+    if (text === null) return quietly(); // larger than MAX_RESPONSE_BYTES
+    const data = JSON.parse(text) as { version?: unknown } | null;
+    latest = typeof data?.version === "string" ? data.version : undefined;
   } catch {
     return quietly();
   }

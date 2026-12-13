@@ -4,6 +4,7 @@
  * systemd user session). Every OS program is run with an argument array, never a shell.
  */
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -330,11 +331,20 @@ function failed(what: string, r: RunResult): { ok: false; problem: string } {
   return { ok: false, problem: `${what} failed (exit ${r.code})${detail ? `: ${detail.slice(0, 200)}` : ""}` };
 }
 
+/**
+ * Writes the plist or a systemd unit through a temp file that is created exclusively (never an
+ * existing file or link left there by someone else), then renamed into place.
+ */
 async function writePlain(file: string, content: string | Buffer): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  await writeFile(temp, content, { mode: 0o644 });
-  await rename(temp, file);
+  const temp = `${file}.${process.pid}-${randomUUID()}.tmp`;
+  await writeFile(temp, content, { mode: 0o644, flag: "wx" });
+  try {
+    await rename(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 async function hasSystemdUser(t: ScheduleTarget): Promise<boolean> {
