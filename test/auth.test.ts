@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,6 +8,7 @@ import { configDirFor, CredentialStore, maskKey, type Credentials } from "../src
 import { run, type Io } from "../src/cli.js";
 import { API_BASE_URL, APP_BASE_URL } from "../src/config.js";
 import type { Deps } from "../src/deps.js";
+import { getVersion } from "../src/version.js";
 import { deadUrl, startFakeApi, type FakeApi } from "./helpers/fakeApi.js";
 
 // Built from pieces so no key-shaped literal exists in the repository (see .gitleaks.toml).
@@ -113,8 +114,10 @@ describe("login", () => {
     expect(sleeps).toEqual([5000, 5000, 10000, 10000]); // slow_down adds 5 seconds
 
     const startReq = api.requests.find((r) => r.path === "/api/v1/cli/device/start");
-    expect(startReq?.body).toEqual({ device_name: "test-box", client_version: "0.0.0" });
-    expect(startReq?.headers["user-agent"]).toBe("saltus-cli/0.0.0");
+    const pkgVersion = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+    expect(getVersion()).toBe(pkgVersion);
+    expect(startReq?.body).toEqual({ device_name: "test-box", client_version: getVersion() });
+    expect(startReq?.headers["user-agent"]).toBe(`saltus-cli/${getVersion()}`);
     expect(startReq?.headers.authorization).toBeUndefined();
     expect(api.requests.filter((r) => r.path.endsWith("/poll")).every((r) => (r.body as { device_code: string }).device_code === "dev-code-123")).toBe(true);
     expect(api.requests.find((r) => r.path === "/api/v1/cli/me")?.headers.authorization).toBe(`Bearer ${KEY}`);

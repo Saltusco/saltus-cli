@@ -1,0 +1,79 @@
+# Publishes @saltusco/cli to npm when a version tag (v1.2.3) is pushed.
+#
+# It uses npm trusted publishing (OIDC): no npm token is stored anywhere. npm accepts the
+# publish only from this repository, this workflow file (release.yml) and the "npm"
+# environment, as configured in the package's settings on npmjs.com. Provenance (a signed
+# statement of which commit and workflow built the package) is generated automatically.
+#
+# Before it publishes, it checks that the tag points at a commit on main and matches the
+# version in package.json, then runs every gate and lists the files that will be published.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # OIDC token for npm trusted publishing and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # so origin/main is there for the check below
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: The tag is a release version, on main, and matches package.json
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$tag is not a release tag (vMAJOR.MINOR.PATCH)."
+            exit 1
+          fi
+          commit="$(git rev-parse "${GITHUB_REF}^{commit}")"
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::$tag points at $commit, which is not on main."
+            exit 1
+          fi
+          version="$(node -p "require('./package.json').version")"
+          if [ "v$version" != "$tag" ]; then
+            echo "::error::$tag does not match package.json version $version."
+            exit 1
+          fi
+      - name: npm 11.5.1 or later (required for trusted publishing)
+        run: |
+          recent() {
+            node -e '
+              const [a, b, c] = process.argv[1].split(".").map(Number);
+              process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1);
+            ' "$(npm --version)"
+          }
+          if ! recent; then
+            npm install --global --ignore-scripts "npm@^11.5.1"
+            recent
+          fi
+          echo "node $(node --version), npm $(npm --version)"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: Files that will be published
+        run: npm pack --dry-run
+      # No NODE_AUTH_TOKEN: npm authenticates with the workflow's OIDC token.
+      # Access (public) and provenance come from publishConfig in package.json.
+      - run: npm publish

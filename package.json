@@ -1,12 +1,15 @@
 {
   "name": "@saltusco/cli",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "The Saltus command-line interface.",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Saltusco/saltus-cli.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "type": "module",
   "bin": {
