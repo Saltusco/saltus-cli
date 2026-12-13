@@ -8,7 +8,8 @@ import { findRepos, readCommits, type Commit, type RepoInfo } from "../git/index
 import { countAuthors, EMAIL_PATTERN, isBot, parseSelection } from "../wrapped/authors.js";
 import { pickEmails, pretickedEmails } from "../wrapped/command.js";
 import { plural } from "../wrapped/summary.js";
-import { collectPending, detectHost, IMPORT_DAYS, isoDay, tryFetch } from "./collect.js";
+import { collectPending, detectHost, IMPORT_DAYS, isoDay, tryFetch, type RepoPending } from "./collect.js";
+import { applyServerRepos, parseServerRepos, printRemoved, reconcileRepos } from "./reconcile.js";
 import { installSchedule, METHOD_NAMES, missingPaths, readSchedule, removeSchedule, targetFrom } from "./schedule.js";
 import { noteSha256, pendingLines, registerRepo, reportSend, sendPending, totalPending } from "./engine.js";
 import {
@@ -78,18 +79,25 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
   const key = await keyOrLogin(s);
   if (!key) return 1;
 
+  // Repos removed on saltusco.com are dropped first, so they can be connected again here.
+  if (initial.repos.length > 0) {
+    await reconcileRepos(s, key);
+    await printRemoved(s);
+  }
+  const current = (await loadState(s)) ?? initial;
+
   const found = await pickRepos(s, argv);
   if (!found) return 1;
 
   // Labels and hosts for the repos that are new.
-  const connectedPaths = new Map(initial.repos.map((r) => [r.path, r]));
+  const connectedPaths = new Map(current.repos.map((r) => [r.path, r]));
   const fresh: RepoInfo[] = [];
   for (const repo of found) {
     const known = connectedPaths.get(repo.path);
     if (known) io.out(`Already connected: ${repo.path} as "${known.label}".`);
     else fresh.push(repo);
   }
-  const taken = initial.repos.map((r) => r.label);
+  const taken = current.repos.map((r) => r.label);
   const importFrom = isoDay(deps.now(), -IMPORT_DAYS);
   const added: RepoState[] = [];
   for (const repo of fresh) {
@@ -152,10 +160,10 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
     if (total === 0) io.out(`No commits of yours from the last ${IMPORT_DAYS} days to import.`);
     else {
       io.out(`Ready to import ${plural(total, "commit")} from the last ${IMPORT_DAYS} days:`);
-      for (const line of pendingLines(pending)) io.out(line);
-      if (await s.confirm("Upload them? (Y/n) ", true)) {
+      if (await confirmUpload(s, key, pending)) {
         const result = await sendPending(s, key, pending);
         reportSend(s, result, false);
+        await printRemoved(s);
         if (result.reached) {
           await updateState(s, (st) => {
             st.last_sync_at = new Date(deps.now()).toISOString();
@@ -287,13 +295,86 @@ async function pickRepos(s: Session, folders: readonly string[]): Promise<RepoIn
   }
 }
 
-/** Asks for a repo's label; the folder name is the default. */
+/** True for answers that look like a reply to a yes/no question rather than a label. */
+export function looksLikeYesNo(answer: string): boolean {
+  return ["y", "yes", "n", "no"].includes(answer.trim().toLowerCase());
+}
+
+/** Asks for a repo's label; the folder name is the default. A bare y/yes/n/no is checked first. */
 async function askLabel(s: Session, repo: RepoInfo, taken: readonly string[]): Promise<string> {
   for (;;) {
     const answer = (await s.ask(`Label for ${repo.path} [${repo.name}]: `)).trim();
     const checked = checkLabel(answer === "" ? repo.name : answer, taken);
-    if ("label" in checked) return checked.label;
-    s.ctx.io.err(checked.problem);
+    if (!("label" in checked)) {
+      s.ctx.io.err(checked.problem);
+      continue;
+    }
+    if (looksLikeYesNo(answer) && !(await s.confirm(`Use '${checked.label}' as the label for ${repo.name}? (y/N) `, false))) {
+      continue;
+    }
+    return checked.label;
+  }
+}
+
+/** PATCHes a repo's label on Saltus, then here. False after reporting a failure. */
+async function saveLabel(s: Session, key: string, repo: RepoState, label: string): Promise<boolean> {
+  const res = await s.ctx.api.request("PATCH", PATHS.repo(repo.repo_key), { key, body: { label }, signal: s.signal });
+  if (res.status !== 200) {
+    await reportFailure(s, res);
+    return false;
+  }
+  await updateState(s, (st) => {
+    const target = st.repos.find((r) => r.repo_key === repo.repo_key);
+    if (target) target.label = label;
+  });
+  repo.label = label;
+  return true;
+}
+
+export const RENAME_OR_UPLOAD = "Type a repo's number to rename it, or press Enter to upload.";
+
+/**
+ * The "Upload them?" screen of connect git: the numbered list, then Y/n. Typing a repo's
+ * number renames it first (on Saltus and here) and shows the list again.
+ */
+async function confirmUpload(s: Session, key: string, pending: readonly RepoPending[]): Promise<boolean> {
+  const { io } = s.ctx;
+  for (;;) {
+    pendingLines(pending).forEach((line, i) => io.out(`  ${String(i + 1).padStart(2)}.${line}`));
+    io.out(RENAME_OR_UPLOAD);
+    for (;;) {
+      const answer = (await s.ask("Upload them? (Y/n) ")).trim().toLowerCase();
+      if (answer === "" || answer === "y" || answer === "yes") return true;
+      if (answer === "n" || answer === "no") return false;
+      const n = /^\d+$/.test(answer) ? Number(answer) : 0;
+      const target = pending[n - 1];
+      if (target) {
+        await renameForUpload(s, key, target.repo, pending);
+        break; // show the list again
+      }
+      io.err(`Type a repo's number (1 to ${pending.length}) to rename it, y to upload or n to skip.`);
+    }
+  }
+}
+
+async function renameForUpload(s: Session, key: string, repo: RepoState, pending: readonly RepoPending[]): Promise<void> {
+  const others = pending.map((p) => p.repo).filter((r) => r.repo_key !== repo.repo_key);
+  const state = await loadState(s);
+  const taken = [...new Set([...others, ...(state?.repos ?? [])].filter((r) => r.repo_key !== repo.repo_key).map((r) => r.label))];
+  for (;;) {
+    const answer = (await s.ask(`New label for ${repo.label} (press Enter to keep it): `)).trim();
+    if (answer === "" || answer === repo.label) return;
+    const checked = checkLabel(answer, taken);
+    if (!("label" in checked)) {
+      s.ctx.io.err(checked.problem);
+      continue;
+    }
+    if (looksLikeYesNo(answer) && !(await s.confirm(`Use '${checked.label}' as the label for ${path.basename(repo.path)}? (y/N) `, false))) {
+      continue;
+    }
+    const old = repo.label;
+    if (await saveLabel(s, key, repo, checked.label)) s.ctx.io.out(`Renamed "${old}" to "${checked.label}".`);
+    return;
   }
 }
 
@@ -397,29 +478,28 @@ export async function reposCommand(s: Session, argv: readonly string[]): Promise
 
 async function listRepos(s: Session): Promise<number> {
   const { io, api } = s.ctx;
-  const state = await loadState(s);
-  if (!state) return 1;
-  if (state.repos.length === 0) {
-    io.out(SYNC_MESSAGES.noRepos);
-    return 0;
-  }
-  // Commit counts from Saltus if we can get them; the list works offline without them.
+  const before = await loadState(s);
+  if (!before) return 1;
+  // Labels, private mode and removals follow saltusco.com; commit counts come from it too.
+  // The list still works offline, from what this computer knows.
   const counts = new Map<string, number>();
   const credentials = await credentialsForApi(s.ctx);
-  if (credentials) {
+  if (credentials && before.repos.length > 0) {
     try {
-      const res = await api.request("GET", PATHS.repos, { key: credentials.key, signal: s.signal });
-      const list = field(res.data, "repos");
-      if (res.status === 200 && Array.isArray(list)) {
-        for (const r of list) {
-          const k = stringField(r, "repo_key");
-          const n = numberField(r, "commit_count");
-          if (k && n !== undefined) counts.set(k, n);
-        }
+      const server = parseServerRepos(await api.request("GET", PATHS.repos, { key: credentials.key, signal: s.signal }));
+      if (server) {
+        await applyServerRepos(s, server);
+        for (const [k, r] of server) if (r.commitCount !== undefined) counts.set(k, r.commitCount);
       }
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
     }
+  }
+  await printRemoved(s);
+  const state = (await loadState(s)) ?? before;
+  if (state.repos.length === 0) {
+    io.out(SYNC_MESSAGES.noRepos);
+    return 0;
   }
   const width = Math.max(...state.repos.map((r) => r.label.length));
   for (const r of state.repos) {
@@ -581,6 +661,10 @@ export async function scheduleRows(configDir: string): Promise<[string, string][
   return rows;
 }
 
+/** The Notes row of `saltus status`, from GET /status notes_include_cli. */
+export const NOTES_INCLUDE_CLI = "Your CLI commits are in your notes.";
+export const NOTES_EXCLUDE_CLI = "CLI commits aren't in your notes yet. Coming soon.";
+
 /** `saltus status`: login, API, repos, sync state and (when logged in) the server's totals. */
 export async function statusCommand(s: Session): Promise<number> {
   const { io, api, store, deps, version } = s.ctx;
@@ -610,11 +694,15 @@ export async function statusCommand(s: Session): Promise<number> {
         server.push(["Last upload", localTime(stringField(res.data, "last_upload_at") ?? null)]);
         notesIncludeCli = field(res.data, "notes_include_cli") === true;
       }
+      // Repos follow saltusco.com (labels, private mode, removals) before they are shown.
+      const local = await s.states.load(api.origin);
+      if (local.kind === "ok" && local.state.repos.length > 0) await reconcileRepos(s, credentials.key);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       server.push(["On Saltus", "could not reach Saltus"]);
     }
   }
+  await printRemoved(s);
   const rows: [string, string][] = [["Logged in", loggedIn]];
   if (account) rows.push(["Account", account]);
   rows.push(["API", `${api.origin}${s.ctx.nonDefaultApi ? "  (non-default)" : ""}`]);
@@ -636,7 +724,7 @@ export async function statusCommand(s: Session): Promise<number> {
     rows.push(["Auto sync", st.auto_sync === null ? "not set" : st.auto_sync ? "on" : "off"]);
   }
   rows.push(...(await scheduleRows(deps.configDir)));
-  rows.push(["Notes", notesIncludeCli ? "CLI commits are in your notes." : "CLI commits aren't in your notes yet. Coming soon."]);
+  rows.push(["Notes", notesIncludeCli ? NOTES_INCLUDE_CLI : NOTES_EXCLUDE_CLI]);
   rows.push(...server);
   rows.push(["CLI version", version]);
   for (const line of alignRows(rows)) io.out(line);

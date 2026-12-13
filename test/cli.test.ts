@@ -24,6 +24,7 @@ const EXPECTED = [
 const IMPLEMENTED = new Set([
   "help", "wrapped", "login", "logout", "whoami", "status",
   "connect git", "repos", "preview", "sync", "pause", "resume", "private", "journal", "forget", "update",
+  "notes", "stats", "tools",
 ]);
 
 describe("help", () => {
@@ -64,10 +65,8 @@ describe("help", () => {
 });
 
 describe("stubs", () => {
-  it.each(EXPECTED.filter((n) => !IMPLEMENTED.has(n)))("`%s` prints Coming soon and exits 0", async (name) => {
-    const { code, out } = await capture(name.split(" "));
-    expect(code).toBe(0);
-    expect(out).toContain("Coming soon");
+  it("every planned command is implemented", () => {
+    expect(EXPECTED.filter((n) => !IMPLEMENTED.has(n))).toEqual([]);
   });
 });
 

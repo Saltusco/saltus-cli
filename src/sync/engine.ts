@@ -3,6 +3,7 @@ import { plural } from "../wrapped/summary.js";
 import { collectPending, type CommitPayload, type RepoPending } from "./collect.js";
 import { BACKGROUND_ENV } from "./background.js";
 import { flushJournalQueue } from "./journal.js";
+import { printRemoved, reconcileRepos } from "./reconcile.js";
 import { recordScheduledRun } from "./schedule.js";
 import { clean, loadState, localTime, PATHS, reportFailure, requireKey, SYNC_MESSAGES, updateState, type Session } from "./session.js";
 import type { RepoState, SyncState } from "./state.js";
@@ -87,18 +88,19 @@ export async function sendPending(s: Session, key: string, pending: readonly Rep
   const result: SendResult = { accepted: 0, duplicates: 0, rejected: new Map(), stopped: null, reached: false };
   const { api } = s.ctx;
   try {
-    for (const { repo, commits } of pending) {
-      let registered = false;
+    nextRepo: for (const { repo, commits } of pending) {
       for (const batch of batches(repo.repo_key, commits)) {
-        const post = (): Promise<ApiResponse> =>
-          api.request("POST", PATHS.commits, { key, body: { repo_key: repo.repo_key, commits: batch }, signal: s.signal });
-        let res = await post();
-        if (res.status === 404 && !registered) {
-          // Unknown repo_key (e.g. removed on the website): register it again, once, and retry.
-          registered = true;
-          const failed = await registerRepo(s, key, repo);
-          if (failed) res = failed;
-          else res = await post();
+        const res = await api.request("POST", PATHS.commits, {
+          key,
+          body: { repo_key: repo.repo_key, commits: batch },
+          signal: s.signal,
+        });
+        if (res.status === 404) {
+          // Saltus doesn't know this repo_key. If GET /repos confirms it was removed on
+          // saltusco.com, it is dropped here (never registered again on its own) and the
+          // other repos carry on. Otherwise commit sync itself is unavailable.
+          const { repos } = await reconcileRepos(s, key);
+          if (repos && !repos.has(repo.repo_key)) continue nextRepo;
         }
         if (res.status === 429) {
           await rateLimited(s, res);
@@ -263,6 +265,17 @@ async function syncLocked(
 
   let reached = journal.sent > 0;
   if (state.repos.length > 0) {
+    // The website controls the repos: follow its labels, private mode and removals first.
+    const { res } = await reconcileRepos(s, key);
+    if (res.status === 401 || res.status === 403 || res.status === 429) {
+      if (res.status === 429) await rateLimited(s, res);
+      await reportFailure(s, res);
+      return 1;
+    }
+    if (!options.quiet) await printRemoved(s);
+    state = (await loadState(s)) ?? state;
+  }
+  if (state.repos.length > 0) {
     const verified = await verifiedEmails(s, key);
     if (!verified) return 1;
     const emails = new Set(state.emails.filter((e) => verified.has(e)));
@@ -273,6 +286,7 @@ async function syncLocked(
     else {
       const result = await sendPending(s, key, pending);
       reportSend(s, result, options.quiet);
+      if (!options.quiet) await printRemoved(s);
       if (result.stopped === "failed") return 1;
       if (result.stopped === "offline") return 1;
     }

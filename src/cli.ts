@@ -21,6 +21,7 @@ import { withSession } from "./sync/session.js";
 import { runMenu } from "./menu.js";
 import { updateCommand } from "./update.js";
 import { getVersion } from "./version.js";
+import { notesCommand, statsCommand, toolsCommand } from "./info.js";
 import { wrappedCommand } from "./wrapped/command.js";
 
 export type { Io } from "./io.js";
@@ -172,6 +173,9 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   if (cmd.name === "journal") return withSession(auth(), (s) => journalCommand(s, after));
   if (cmd.name === "forget") return withSession(auth(), (s) => forgetCommand(s, after));
 
+  if (cmd.name === "notes") return withSession(auth(), (s) => notesCommand(s, after));
+  if (cmd.name === "stats") return withSession(auth(), (s) => statsCommand(s, after));
+  if (cmd.name === "tools") return withSession(auth(), (s) => toolsCommand(s, after));
   if (cmd.name === "update") return updateCommand(io, deps, version);
 
   io.out(`saltus ${cmd.name}: Coming soon.`);

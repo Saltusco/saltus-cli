@@ -61,7 +61,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: "tools",
     summary: "Show your connected sources and their status",
-    usage: ["saltus tools"],
+    usage: ["saltus tools   (GitHub, the CLI and the computers signed in to your account)"],
     example: "saltus tools",
   },
   {
@@ -108,15 +108,19 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "notes",
-    summary: "Show your notes",
-    usage: ["saltus notes"],
-    example: "saltus notes",
+    summary: "Show your latest notes, newest first, each with its link",
+    usage: ["saltus notes [--limit N]   (default 10, at most 50)"],
+    example: "saltus notes --limit 5",
   },
   {
     name: "stats",
-    summary: "Show your coding stats",
-    usage: ["saltus stats"],
-    example: "saltus stats",
+    summary: "Show your coding stats: commits, pull requests, active repos and streak",
+    usage: [
+      "saltus stats   (the last 7 days)",
+      "saltus stats --week | --month   (the last 7 or 30 days)",
+      "saltus stats --from YYYY-MM-DD [--to YYYY-MM-DD]",
+    ],
+    example: "saltus stats --from 2026-11-01 --to 2026-11-30",
   },
   {
     name: "status",

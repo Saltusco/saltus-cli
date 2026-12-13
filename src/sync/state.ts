@@ -64,6 +64,8 @@ export interface SyncState {
   rate_limited_until: string | null;
   /** Journal entries written here but not yet accepted by Saltus (the offline queue). */
   journal_queue: JournalDraft[];
+  /** Labels of repos removed on saltusco.com that haven't been mentioned yet (each is shown once). */
+  removed_notices: string[];
 }
 
 export function emptyState(apiBaseUrl: string): SyncState {
@@ -78,6 +80,7 @@ export function emptyState(apiBaseUrl: string): SyncState {
     last_attempt_at: null,
     rate_limited_until: null,
     journal_queue: [],
+    removed_notices: [],
   };
 }
 
@@ -142,6 +145,7 @@ export function parseState(raw: unknown): SyncState | null {
     last_attempt_at: optionalIso(raw.last_attempt_at),
     rate_limited_until: optionalIso(raw.rate_limited_until),
     journal_queue: drafts,
+    removed_notices: strings(raw.removed_notices),
   };
 }
 

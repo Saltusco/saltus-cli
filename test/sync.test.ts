@@ -461,7 +461,11 @@ describe("private mode and preview", () => {
 
 describe("repos and status", () => {
   it("lists, renames and shows status", async () => {
-    api.routes.set(`GET ${API}/repos`, { status: 200, body: { repos: [] } });
+    // Saltus has the repos connected here (the website controls them; see reconcile.test.ts).
+    api.routes.set(`GET ${API}/repos`, () => ({
+      status: 200,
+      body: { repos: existsSync(path.join(configDir, "sync.json")) ? state().repos.map((r) => ({ repo_key: r.repo_key, label: r.label, private: r.private })) : [] },
+    }));
     const list = await cli(["repos", "list"]);
     expect(list.out).toMatch(/alpha[\s\S]*work/);
 

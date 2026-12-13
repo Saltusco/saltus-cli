@@ -2,7 +2,7 @@
 
 The Saltus CLI is a terminal front end to [Saltus](https://saltusco.com). It reads your own commits from local git repositories you choose and sends their metadata to Saltus, where you get your Wrapped card, journal entries, stats, summaries and exports.
 
-> **Status: early development.** `login`, `logout`, `whoami`, `status`, `wrapped`, commit sync (`connect git`, `repos`, `preview`, `sync`, `pause`, `resume`, `private`, `forget`) and `journal` work. `update` checks npm for a newer version. `tools`, `notes` and `stats` are placeholders that print "Coming soon". Run `saltus` on its own for a small menu.
+> **Status: early development.** `login`, `logout`, `whoami`, `status`, `wrapped`, commit sync (`connect git`, `repos`, `preview`, `sync`, `pause`, `resume`, `private`, `forget`) and `journal` work, and `notes`, `stats` and `tools` show what Saltus has (they say "Not available yet" where your account doesn't have them yet). `update` checks npm for a newer version. Run `saltus` on its own for a small menu.
 
 ## Install from source
 
@@ -30,15 +30,15 @@ To put `saltus` on your PATH while developing, run `npm link` (undo with `npm un
 | `saltus wrapped --delete` | Delete your 2026 Wrapped card |
 | `saltus connect git [folders...]` | Connect repositories: pick repos and emails, import the last 60 days |
 | `saltus repos list\|add\|rename\|remove` | List, rename or remove connected repositories (`remove` also deletes their synced commits) |
-| `saltus tools` | Show your connected sources and their status |
+| `saltus tools` | Show your connected sources: GitHub, the CLI and the computers signed in |
 | `saltus preview` | Show exactly what the next sync would send, without sending it |
 | `saltus sync [--quiet]` | Send new commits (and journal entries written offline) to Saltus |
 | `saltus sync --schedule on\|off` | Sync every hour in the background (Task Scheduler, launchd, systemd or cron) |
 | `saltus pause` / `resume` | Pause or resume syncing |
 | `saltus private on\|off <repo>` | Private mode for a repository: only times and counts are sent, never commit messages |
 | `saltus journal "text"` / `list\|edit\|rm` | Write and manage journal entries (works offline) |
-| `saltus notes` | Show your notes |
-| `saltus stats` | Show your coding stats |
+| `saltus notes [--limit N]` | Your latest notes (default 10, at most 50), newest first, each with its link |
+| `saltus stats [--week\|--month\|--from D --to D]` | Commits, pull requests, active repos and streak (default: the last 7 days) |
 | `saltus status` | Show login, API and sync status |
 | `saltus forget <repo>\|--all` | Delete the data the CLI has sent to Saltus (for one repository or everything), and its local settings |
 | `saltus update` | Check npm for a newer version and print the command to update (it never installs anything itself) |
@@ -113,6 +113,8 @@ saltus forget --all           # delete all CLI sync data (type "forget all" to c
 ```
 
 - **Repos** are identified to Saltus by a random 22-character key generated on your computer, the label you choose (default: the folder name) and the host family (github, gitlab, bitbucket, azure, other or none), worked out locally from the remote. The remote URL and folder path never leave your computer.
+- **saltusco.com is in charge:** every sync, `saltus repos list` and `saltus status` ask Saltus for your repos first. A label or private mode changed on the website is used here; a repo removed on the website stops syncing here and is mentioned once ("… was removed on saltusco.com, so it's no longer synced"). The CLI never registers a removed repo again on its own: run `saltus connect git` to add it back.
+- **Labels:** when connecting, a label of just `y`, `yes`, `n` or `no` is checked with you first (it was probably meant as an answer). On the "Upload them?" screen you can type a repo's number to rename it before uploading.
 - **Emails:** only commits by emails you pick *and* have verified with Saltus are sent. Unverified emails get a one-time code by email; commits from an email you don't verify are never sent.
 - **Which commits:** non-merge commits on local and remote-tracking branches, authored on or after the day 60 days before you connected the repo. Each commit is sent once: the CLI remembers which SHAs Saltus has (it never decides by date), and a commit found in two clones is sent once. `connect git` runs `git fetch --quiet` first (30 s timeout, no password prompts; any failure is ignored).
 - **Hourly sync:** `connect git` turns it on by default (`saltus sync --schedule on` does the same; `--schedule off` turns it off). It installs an hourly `saltus sync --quiet` for your user only, no admin rights:
