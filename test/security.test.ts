@@ -160,7 +160,7 @@ describe("terminal escapes", () => {
       const io: Io = { out: (t) => (out += t + "\n"), err: () => undefined, interactive: false };
       const code = await run(["whoami"], io, { env: {}, configDir, testApiBaseUrl: api.url, timeoutMs: 5_000 });
       expect(code).toBe(0);
-      expect(out).not.toMatch(/[\u001b\u0007\r‮]/);
+      for (const c of ["\u001b", "\u0007", "\r", "\u202e"]) expect(out).not.toContain(c);
       expect(out).toMatch(/^Username\s+ada\]52;c;cHduZWQ=$/m);
       expect(out).toMatch(/^Computer\s+Worklaptop$/m);
       expect(out).not.toContain(KEY.slice(0, 12) + KEY.slice(12, 20)); // never more than the masked prefix

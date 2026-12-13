@@ -1,0 +1,62 @@
+# DRAFT: not active. This file is NOT in .github/workflows, so GitHub never runs it.
+#
+# To enable npm releases (Maro, once the package is ready to publish):
+#   1. package.json: remove "private": true, choose a license (and add a LICENSE file),
+#      and set "version". The tag must be "v" + that version, e.g. v0.1.0.
+#   2. Preferred: npm "trusted publishing" (Settings of the package on npmjs.com → Trusted
+#      publisher → GitHub Actions, this repository, workflow release.yml, environment npm).
+#      Then no token is needed: delete the NODE_AUTH_TOKEN lines below.
+#      Otherwise: create a granular npm access token (publish, this package only, short expiry)
+#      and add it as the repository secret NPM_TOKEN.
+#   3. GitHub → Settings → Environments → New environment "npm": add yourself as a required
+#      reviewer, and limit deployment to tags matching v*.*.*.
+#   4. GitHub → Settings → Rules → a tag ruleset for v*: only you may create, update or delete.
+#   5. Move this file to .github/workflows/release.yml and commit it.
+#
+# What it does: on a pushed tag v*.*.* that points at a commit on main and matches
+# package.json's version, it runs every gate, shows the files that will be published, and
+# publishes with provenance (a signed statement of which commit and workflow built it).
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm provenance (and trusted publishing)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: The tag is on main and matches package.json
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: Files that will be published
+        run: npm pack --dry-run
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
