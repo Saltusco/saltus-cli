@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline/promises";
+import { safeText } from "../io.js";
 import { ApiError, detailText, type ApiResponse } from "../api/client.js";
 import { credentialsForApi, httpProblem, MESSAGES, type AuthContext } from "../auth/commands.js";
 import type { Ask } from "../wrapped/command.js";
@@ -114,7 +115,7 @@ export async function withSession(ctx: AuthContext, body: (s: Session) => Promis
         rl.on("SIGINT", onSigint);
         rl.on("close", onSigint);
       }
-      return rl.question(question, { signal });
+      return rl.question(safeText(question), { signal });
     };
   }
   const confirm = async (question: string, defaultYes: boolean): Promise<boolean> => {

@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
+import path from "node:path";
 
 /**
  * Read-only safety settings applied to every git call, so a repository's own
@@ -12,7 +14,47 @@ const SAFE_ARGS: readonly string[] = [
   "-c", "log.showSignature=false",
   "-c", "color.ui=false",
   "-c", "i18n.logOutputEncoding=UTF-8",
+  // No remote helper may run a command, whatever the repository's config says.
+  "-c", "protocol.ext.allow=never",
 ];
+
+/**
+ * Finds a program on PATH and returns its absolute path, or null. Only absolute PATH entries
+ * are searched, so ".", empty or relative entries can never make us run a program that a
+ * repository put in its own folder (git runs with the repository as its working folder).
+ * On Windows only .exe and .com files count, as for CreateProcess without a shell.
+ */
+export function findExecutable(
+  name: string,
+  envPath: string | undefined = process.env.PATH,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const names = platform === "win32" ? [`${name}.exe`, `${name}.com`] : [name];
+  for (const dir of (envPath ?? "").split(p.delimiter)) {
+    const clean = dir.trim().replace(/^"(.*)"$/, "$1");
+    if (!clean || !p.isAbsolute(clean)) continue;
+    for (const file of names) {
+      const full = p.join(clean, file);
+      try {
+        if (!statSync(full).isFile()) continue;
+        if (platform !== "win32") accessSync(full, constants.X_OK);
+        return full;
+      } catch {
+        // not here
+      }
+    }
+  }
+  return null;
+}
+
+let gitPath: string | null | undefined;
+
+/** The absolute path of git, found once per process. */
+function gitExecutable(): string | null {
+  if (gitPath === undefined) gitPath = findExecutable("git");
+  return gitPath;
+}
 
 /** Environment variables that would point git at a different repository than the one we ask for. */
 const REDIRECTING_ENV = [
@@ -55,9 +97,11 @@ export function runGit(
   timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
   extraEnv: Readonly<Record<string, string>> = {},
 ): Promise<string> {
+  const git = gitExecutable();
+  if (!git) return Promise.reject(new GitError("git was not found. Install git and make sure it is on your PATH.", "not-found"));
   return new Promise((resolve, reject) => {
     execFile(
-      "git",
+      git,
       [...SAFE_ARGS, ...args],
       {
         cwd,

@@ -1,4 +1,5 @@
 import { stat } from "node:fs/promises";
+import { safeText } from "../io.js";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -305,7 +306,7 @@ export async function wrappedCommand(ctx: AuthContext, argv: readonly string[]):
         rl.on("SIGINT", onSigint); // Ctrl+C while a question is open
         rl.on("close", onSigint); // Ctrl+D / end of input
       }
-      return rl.question(question, { signal });
+      return rl.question(safeText(question), { signal });
     };
   }
   const confirm = async (question: string, defaultYes: boolean): Promise<boolean> => {

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { APP_BASE_URL } from "../config.js";
+import { findExecutable } from "../git/exec.js";
 
 /**
  * Opens a Saltus web app URL in the default browser. Refuses any URL that does
@@ -19,7 +20,10 @@ export function openInBrowser(url: string, platform: NodeJS.Platform = process.p
     command = "/usr/bin/open";
     args = [url];
   } else {
-    command = "xdg-open";
+    // Absolute PATH entries only, never the current folder.
+    const found = findExecutable("xdg-open");
+    if (!found) return Promise.resolve(false);
+    command = found;
     args = [url];
   }
 

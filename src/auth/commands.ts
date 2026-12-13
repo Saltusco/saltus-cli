@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { ApiError, detailText, numberField, stringField, field, type ApiClient } from "../api/client.js";
 import { activationUrl, APP_BASE_URL } from "../config.js";
 import type { Deps } from "../deps.js";
-import type { Io } from "../io.js";
+import { safeText, type Io } from "../io.js";
 import { removeSchedule, targetFrom } from "../sync/schedule.js";
 import { maskKey, type CredentialStore, type Credentials } from "./store.js";
 
@@ -101,15 +101,18 @@ export async function fetchMe(ctx: AuthContext, key: string, signal: AbortSignal
   if (res.status === 401) return { kind: "unauthorized" };
   if (res.status === 403) return { kind: "forbidden" };
   if (res.status !== 200) return { kind: "problem", message: httpProblem(res.status, detailText(res.data)) };
-  const username = stringField(res.data, "username");
+  // Server text is printed (whoami, login), so it is made terminal-safe and short here.
+  const text = (value: string | undefined, max: number): string => safeText(value ?? "").trim().slice(0, max);
+  const username = text(stringField(res.data, "username"), 60);
   if (!username) return { kind: "problem", message: MESSAGES.badResponse };
+  const device = stringField(field(res.data, "key"), "device_name");
   return {
     kind: "ok",
     me: {
       username,
-      email: stringField(res.data, "email") ?? "",
-      plan: stringField(res.data, "plan") ?? "",
-      deviceName: stringField(field(res.data, "key"), "device_name"),
+      email: text(stringField(res.data, "email"), 254),
+      plan: text(stringField(res.data, "plan"), 40),
+      deviceName: device === undefined ? undefined : text(device, 100) || undefined,
     },
   };
 }

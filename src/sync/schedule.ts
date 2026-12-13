@@ -8,6 +8,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { findExecutable } from "../git/exec.js";
 import { writePrivateFile } from "./state.js";
 
 export interface RunResult {
@@ -37,10 +38,18 @@ export function runOptions(timeoutMs: number): { timeout: number; windowsHide: t
   return { timeout: timeoutMs, windowsHide: true, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 };
 }
 
-/** The real runner: execFile with an argument array. */
+/**
+ * The real runner: execFile with an argument array. A bare program name (systemctl, crontab) is
+ * looked up in the absolute PATH entries only, never in the current folder.
+ */
 export const execFileRunner: Runner = (file, args, options = {}) =>
   new Promise((resolve) => {
-    const child = execFile(file, [...args], runOptions(options.timeoutMs ?? COMMAND_TIMEOUT_MS), (error, stdout, stderr) => {
+    const program = path.isAbsolute(file) ? file : findExecutable(file);
+    if (!program) {
+      resolve({ code: -1, stdout: "", stderr: `ENOENT ${file} not found` });
+      return;
+    }
+    const child = execFile(program, [...args], runOptions(options.timeoutMs ?? COMMAND_TIMEOUT_MS), (error, stdout, stderr) => {
       const code = error ? (typeof error.code === "number" ? error.code : -1) : 0;
       // A program that can't start (ENOENT) has no stderr: report the error itself instead.
       resolve({ code, stdout: String(stdout), stderr: String(stderr) || (error ? `${String(error.code ?? "")} ${error.message}` : "") });
@@ -346,6 +355,12 @@ export async function installSchedule(t: ScheduleTarget): Promise<Outcome> {
   if (!path.isAbsolute(t.nodePath) || !path.isAbsolute(t.cliPath)) return { ok: false, problem: "node and the CLI need absolute paths" };
   if (!(await exists(t.nodePath))) return { ok: false, problem: `node was not found at ${t.nodePath}` };
   if (!(await exists(t.cliPath))) return { ok: false, problem: `the CLI was not found at ${t.cliPath}` };
+  // Each schedule file holds the two paths. A line break would end the line or unit early, and the
+  // Windows launcher's Run() expands %VARIABLES%, so neither may appear (they never do in real installs).
+  if (/[\r\n]/.test(t.nodePath + t.cliPath)) return { ok: false, problem: "node or the CLI is in a folder whose name has a line break" };
+  if (t.platform === "win32" && (t.nodePath + t.cliPath).includes("%")) {
+    return { ok: false, problem: "node or the CLI is in a folder whose name has a % sign" };
+  }
 
   let method: Method;
   if (t.platform === "win32") {

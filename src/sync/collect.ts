@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readCommits, runGit, type Commit } from "../git/index.js";
@@ -73,11 +75,56 @@ export async function detectHost(repoPath: string): Promise<Host> {
 }
 
 /**
+ * Repository-level settings that make `git fetch` start a program, change where it connects,
+ * or rewrite the remote URL. A repository can carry its own .git/config (a downloaded archive, a
+ * shared folder), so when any of these is set there (or in a file it includes) we don't fetch.
+ * The same settings in your own global or system config are yours, and are kept.
+ */
+export function isRiskyRepoSetting(name: string): boolean {
+  const n = name.toLowerCase();
+  if (["core.sshcommand", "core.gitproxy", "core.askpass", "core.hookspath", "core.alternaterefscommand"].includes(n)) return true;
+  if (n.startsWith("protocol.") || n.startsWith("url.") || n.startsWith("credential.")) return true;
+  return n.startsWith("remote.") && [".uploadpack", ".receivepack", ".vcs"].some((s) => n.endsWith(s));
+}
+
+/** True if the repository's own config (local or worktree scope) has a setting fetch must not obey. */
+export async function repoConfigIsRisky(repoPath: string): Promise<boolean> {
+  const out = await runGit(repoPath, ["config", "--list", "--show-scope", "--name-only"], 10_000);
+  return out.split(/\r?\n/).some((line) => {
+    const [scope, name] = line.split("\t");
+    return (scope === "local" || scope === "worktree") && name !== undefined && isRiskyRepoSetting(name);
+  });
+}
+
+/**
+ * The settings every fetch runs with, which win over any config file: only https and ssh
+ * remotes, no hooks (core.hooksPath points at a folder that doesn't exist), no submodules
+ * (each has its own config) and no background maintenance afterwards.
+ */
+export function fetchArgs(): string[] {
+  const noHooks = path.join(os.tmpdir(), `saltus-no-hooks-${randomUUID()}`);
+  return [
+    "-c", "protocol.allow=never",
+    "-c", "protocol.https.allow=always",
+    "-c", "protocol.ssh.allow=always",
+    "-c", `core.hooksPath=${noHooks}`,
+    "-c", "credential.interactive=never",
+    "fetch", "--quiet", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance",
+  ];
+}
+
+/**
  * `git fetch --quiet`, best effort: 30 s timeout, no password prompt (GIT_TERMINAL_PROMPT=0),
- * no credential-manager window, SSH in batch mode unless the user configured their own SSH command.
+ * no credential-manager window, SSH in batch mode unless you configured your own SSH command.
+ * Skipped when the repository's own config could make fetch run a program (see isRiskyRepoSetting).
  * Any failure is ignored: we carry on with what is local.
  */
 export async function tryFetch(repoPath: string): Promise<boolean> {
+  try {
+    if (await repoConfigIsRisky(repoPath)) return false;
+  } catch {
+    return false; // can't tell: don't fetch
+  }
   const env: Record<string, string> = { GCM_INTERACTIVE: "never" };
   if (!process.env.GIT_SSH_COMMAND && !process.env.GIT_SSH) {
     let own = "";
@@ -89,7 +136,7 @@ export async function tryFetch(repoPath: string): Promise<boolean> {
     if (!own) env.GIT_SSH_COMMAND = "ssh -o BatchMode=yes";
   }
   try {
-    await runGit(repoPath, ["-c", "credential.interactive=never", "fetch", "--quiet", "--no-write-fetch-head"], FETCH_TIMEOUT_MS, env);
+    await runGit(repoPath, fetchArgs(), FETCH_TIMEOUT_MS, env);
     return true;
   } catch {
     return false;

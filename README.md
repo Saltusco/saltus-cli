@@ -116,7 +116,7 @@ saltus forget --all           # delete all CLI sync data (type "forget all" to c
 - **saltusco.com is in charge:** every sync, `saltus repos list` and `saltus status` ask Saltus for your repos first. A label or private mode changed on the website is used here; a repo removed on the website stops syncing here and is mentioned once ("… was removed on saltusco.com, so it's no longer synced"). The CLI never registers a removed repo again on its own: run `saltus connect git` to add it back.
 - **Labels:** when connecting, a label of just `y`, `yes`, `n` or `no` is checked with you first (it was probably meant as an answer). On the "Upload them?" screen you can type a repo's number to rename it before uploading.
 - **Emails:** only commits by emails you pick *and* have verified with Saltus are sent. Unverified emails get a one-time code by email; commits from an email you don't verify are never sent.
-- **Which commits:** non-merge commits on local and remote-tracking branches, authored on or after the day 60 days before you connected the repo. Each commit is sent once: the CLI remembers which SHAs Saltus has (it never decides by date), and a commit found in two clones is sent once. `connect git` runs `git fetch --quiet` first (30 s timeout, no password prompts; any failure is ignored).
+- **Which commits:** non-merge commits on local and remote-tracking branches, authored on or after the day 60 days before you connected the repo. Each commit is sent once: the CLI remembers which SHAs Saltus has (it never decides by date), and a commit found in two clones is sent once. `connect git` runs `git fetch --quiet` first (30 s timeout, no password prompts; any failure is ignored). The fetch only uses https and ssh remotes, runs no hooks, submodules or maintenance, and is skipped when the repository's own `.git/config` sets something that could make git start a program (such as `core.sshCommand`, a credential helper, `url.*.insteadOf` or `remote.*.uploadpack`). Your global git settings are used as usual.
 - **Hourly sync:** `connect git` turns it on by default (`saltus sync --schedule on` does the same; `--schedule off` turns it off). It installs an hourly `saltus sync --quiet` for your user only, no admin rights:
   - **Windows:** a Task Scheduler task "Saltus sync". It starts `wscript.exe` with a small launcher (`saltus-sync.js` in the config folder) that runs node with its window hidden, so no console window flashes every hour.
   - **macOS:** a LaunchAgent `~/Library/LaunchAgents/com.saltusco.sync.plist` (every 3600 s), loaded for your user.
@@ -141,6 +141,8 @@ saltus journal rm 42
 Run inside a connected repository, an entry also records that repo, the current branch and the last commit SHA. Entries are saved on your computer first, so they work offline: they're sent on the next sync.
 
 ## What the CLI sends, and what it never sends
+
+**Login:** the computer name (your hostname unless you pass `--name`) and the CLI version. Every request also sends the CLI version in its User-Agent.
 
 **Wrapped:** only your Wrapped totals, when you confirm the upload (see the list above).
 
