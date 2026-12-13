@@ -103,7 +103,9 @@ describe("programs are found on absolute PATH entries only", () => {
     expect(found && path.dirname(found)).toBe(dir);
   });
 
-  it("on Windows only .exe and .com count", () => {
+  // Windows only: findExecutable("win32") builds and stats real path.win32 paths, which name
+  // no file on macOS or Linux (a /tmp folder becomes \tmp\...), so it can't run there.
+  it.runIf(process.platform === "win32")("on Windows only .exe and .com count", () => {
     const win = path.join(dir, "win");
     mkdirSync(win, { recursive: true });
     writeFileSync(path.join(win, "tool.bat"), "");
