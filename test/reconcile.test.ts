@@ -277,6 +277,36 @@ describe("repos list and status follow saltusco.com", () => {
   });
 });
 
+describe("repos rename", () => {
+  it("a 404 from Saltus means it was removed on saltusco.com: dropped here, not renamed, mentioned once", async () => {
+    await connected({
+      journal_queue: [{ client_id: "c1", text: "offline note", written_at: "2026-11-30T10:00:00Z", repo_key: BETA_KEY, tags: [], private: false }],
+    });
+    // No PATCH route for beta: the fake API answers 404.
+    const r = await cli(["repos", "rename", "beta", "work"]);
+    expect(r.code).toBe(1);
+    expect(count(r.err, removedLine("beta"))).toBe(1);
+    expect(r.out).not.toContain("Renamed");
+    expect(posted(`PATCH ${API}/repos/${BETA_KEY}`)).toEqual([{ label: "work" }]);
+    expect(posted(`POST ${API}/repos`)).toEqual([]); // never registered again
+    expect(state().repos.map((x) => x.label)).toEqual(["alpha"]);
+    expect(state().removed_notices).toEqual([]);
+    expect(state().journal_queue[0]).not.toHaveProperty("repo_key");
+
+    // Shown once: the next command that lists repos doesn't repeat it.
+    expect((await cli(["status"])).err).not.toContain("was removed");
+  });
+
+  it("a 200 still renames on Saltus and here", async () => {
+    await connected();
+    api.routes.set(`PATCH ${API}/repos/${BETA_KEY}`, { status: 200, body: {} });
+    const r = await cli(["repos", "rename", "beta", "work"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Renamed "beta" to "work".');
+    expect(state().repos.map((x) => x.label)).toEqual(["alpha", "work"]);
+  });
+});
+
 describe("status Notes row", () => {
   it("follows notes_include_cli", async () => {
     api.routes.set(`GET ${API}/status`, {

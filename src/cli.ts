@@ -178,6 +178,6 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   if (cmd.name === "tools") return withSession(auth(), (s) => toolsCommand(s, after));
   if (cmd.name === "update") return updateCommand(io, deps, version);
 
-  io.out(`saltus ${cmd.name}: Coming soon.`);
-  return 0;
+  // Every command in COMMANDS is handled above.
+  throw new Error(`No handler for saltus ${cmd.name}.`);
 }

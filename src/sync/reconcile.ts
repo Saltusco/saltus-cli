@@ -1,6 +1,6 @@
 import { field, numberField, stringField, type ApiResponse } from "../api/client.js";
 import { clean, PATHS, updateState, type Session } from "./session.js";
-import type { JournalDraft } from "./state.js";
+import type { JournalDraft, SyncState } from "./state.js";
 
 /**
  * The website is where repositories are controlled; this computer follows it.
@@ -58,26 +58,38 @@ function withoutRepo(d: JournalDraft): JournalDraft {
  * Returns the labels removed.
  */
 export async function applyServerRepos(s: Session, server: ReadonlyMap<string, ServerRepo>): Promise<string[]> {
-  const removed: string[] = [];
+  let removed: string[] = [];
   await updateState(s, (st) => {
-    const gone = new Set<string>();
     for (const repo of st.repos) {
       const srv = server.get(repo.repo_key);
-      if (!srv) {
-        gone.add(repo.repo_key);
-        removed.push(repo.label);
-        continue;
-      }
+      if (!srv) continue;
       if (srv.label !== undefined) repo.label = srv.label;
       if (srv.private !== undefined) repo.private = srv.private;
     }
-    if (gone.size === 0) return;
-    st.repos = st.repos.filter((r) => !gone.has(r.repo_key));
-    // Offline journal entries keep their text, but no longer point at a removed repo.
-    st.journal_queue = st.journal_queue.map((d) => (d.repo_key && gone.has(d.repo_key) ? withoutRepo(d) : d));
-    st.removed_notices = [...st.removed_notices, ...removed];
+    removed = dropRepos(st, new Set(st.repos.filter((r) => !server.has(r.repo_key)).map((r) => r.repo_key)));
   });
   return removed;
+}
+
+/**
+ * Drops repos that Saltus no longer has (removed on saltusco.com) from the local state and
+ * saves their one-time notice. Returns the labels dropped.
+ */
+function dropRepos(st: SyncState, gone: ReadonlySet<string>): string[] {
+  const removed = st.repos.filter((r) => gone.has(r.repo_key)).map((r) => r.label);
+  if (removed.length === 0) return removed;
+  st.repos = st.repos.filter((r) => !gone.has(r.repo_key));
+  // Offline journal entries keep their text, but no longer point at a removed repo.
+  st.journal_queue = st.journal_queue.map((d) => (d.repo_key && gone.has(d.repo_key) ? withoutRepo(d) : d));
+  st.removed_notices = [...st.removed_notices, ...removed];
+  return removed;
+}
+
+/** One repo turned out to be removed on saltusco.com (a 404 for it): drop it here, like the reconcile does. */
+export async function markRemoved(s: Session, repoKey: string): Promise<void> {
+  await updateState(s, (st) => {
+    dropRepos(st, new Set([repoKey]));
+  });
 }
 
 /** GET /repos and apply it. The response is returned so callers can report failures; null repos if unusable. */

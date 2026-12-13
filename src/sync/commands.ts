@@ -9,7 +9,7 @@ import { countAuthors, EMAIL_PATTERN, isBot, parseSelection } from "../wrapped/a
 import { pickEmails, pretickedEmails } from "../wrapped/command.js";
 import { plural } from "../wrapped/summary.js";
 import { collectPending, detectHost, IMPORT_DAYS, isoDay, tryFetch, type RepoPending } from "./collect.js";
-import { applyServerRepos, parseServerRepos, printRemoved, reconcileRepos } from "./reconcile.js";
+import { applyServerRepos, markRemoved, parseServerRepos, printRemoved, reconcileRepos } from "./reconcile.js";
 import { installSchedule, METHOD_NAMES, missingPaths, readSchedule, removeSchedule, targetFrom } from "./schedule.js";
 import { noteSha256, pendingLines, registerRepo, reportSend, sendPending, totalPending } from "./engine.js";
 import {
@@ -524,7 +524,13 @@ async function renameRepo(s: Session, name: string, newLabel: string): Promise<n
   const key = await requireKey(s);
   if (!key) return 1;
   const res = await api.request("PATCH", PATHS.repo(repo.repo_key), { key, body: { label: checked.label }, signal: s.signal });
-  if (res.status !== 200 && res.status !== 404) {
+  if (res.status === 404) {
+    // Saltus doesn't have it: it was removed on saltusco.com. Drop it here; don't rename.
+    await markRemoved(s, repo.repo_key);
+    await printRemoved(s);
+    return 1;
+  }
+  if (res.status !== 200) {
     await reportFailure(s, res);
     return 1;
   }
