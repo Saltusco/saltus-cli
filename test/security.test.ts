@@ -95,12 +95,20 @@ describe("programs are found on absolute PATH entries only", () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it("ignores '.', empty and relative PATH entries (a repo's own git.exe is never run)", () => {
-    writeFileSync(path.join(dir, "fakegit.exe"), "", { mode: 0o755 });
-    writeFileSync(path.join(dir, "fakegit"), "", { mode: 0o755 });
-    const rel = path.relative(process.cwd(), dir);
-    expect(findExecutable("fakegit", [".", "", rel].join(path.delimiter))).toBeNull();
-    const found = findExecutable("fakegit", ["", ".", dir].join(path.delimiter));
-    expect(found && path.dirname(found)).toBe(dir);
+    // Made inside the working folder, so the entry below is truly relative. (The temp folder can
+    // be on another drive, e.g. C: with the checkout on D:, where path.relative is absolute.)
+    const local = mkdtempSync(path.join(process.cwd(), ".saltus path é-"));
+    try {
+      writeFileSync(path.join(local, "fakegit.exe"), "", { mode: 0o755 });
+      writeFileSync(path.join(local, "fakegit"), "", { mode: 0o755 });
+      const rel = path.relative(process.cwd(), local);
+      expect(path.isAbsolute(rel)).toBe(false);
+      expect(findExecutable("fakegit", [".", "", rel].join(path.delimiter))).toBeNull();
+      const found = findExecutable("fakegit", ["", ".", local].join(path.delimiter));
+      expect(found && path.dirname(found)).toBe(local);
+    } finally {
+      rmSync(local, { recursive: true, force: true });
+    }
   });
 
   // Windows only: findExecutable("win32") builds and stats real path.win32 paths, which name
