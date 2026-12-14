@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { ApiClient } from "./api/client.js";
-import { login, logout, whoami, type AuthContext } from "./auth/commands.js";
+import { credentialsForApi, login, logout, whoami, type AuthContext } from "./auth/commands.js";
 import { CredentialStore } from "./auth/store.js";
 import { COMMANDS, findCommand, type CommandInfo } from "./commands.js";
 import { resolveApiBase, type ApiBase } from "./config.js";
@@ -9,6 +9,7 @@ import { defaultIo, type Io } from "./io.js";
 import {
   connectCommand,
   forgetCommand,
+  offerHourlySync,
   pauseCommand,
   privateCommand,
   reposCommand,
@@ -88,6 +89,24 @@ function apiBaseFor(deps: Deps): ApiBase {
 }
 
 /**
+ * `saltus login`. After a new login (not "Already logged in"), offers to turn hourly sync back on,
+ * since logout removed it. The offer never changes the login's exit code.
+ */
+async function loginCommand(ctx: AuthContext, args: readonly string[]): Promise<number> {
+  const before = (await credentialsForApi(ctx))?.key;
+  const code = await login(ctx, args);
+  if (code !== 0) return code;
+  const after = (await credentialsForApi(ctx))?.key;
+  if (after !== undefined && after !== before) {
+    await withSession(ctx, async (s) => {
+      await offerHourlySync(s);
+      return 0;
+    });
+  }
+  return code;
+}
+
+/**
  * Runs the CLI with the given arguments (without `node` and script path). Resolves to the exit code.
  * `overrides` exist for tests only; the CLI binary never passes them.
  */
@@ -148,7 +167,7 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
     version,
   });
   if (cmd.name === "wrapped") return wrappedCommand(auth(), after);
-  if (cmd.name === "login") return login(auth(), after);
+  if (cmd.name === "login") return loginCommand(auth(), after);
   if (cmd.name === "logout") return logout(auth());
   if (cmd.name === "whoami") return whoami(auth());
   if (cmd.name === "status") return withSession(auth(), (s) => statusCommand(s));

@@ -1,11 +1,23 @@
 import { stat } from "node:fs/promises";
+import os from "node:os";
 import { safeText } from "../io.js";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { ApiError } from "../api/client.js";
 import { credentialsForApi, fetchMe, MESSAGES, type AuthContext } from "../auth/commands.js";
-import { findRepos, readCommits, runGit, yearWindow, type Commit, type RepoInfo } from "../git/index.js";
+import type { Deps } from "../deps.js";
+import {
+  findRepos,
+  noFolderMessage,
+  readCommits,
+  resolveArgFolder,
+  resolvePromptFolder,
+  runGit,
+  yearWindow,
+  type Commit,
+  type RepoInfo,
+} from "../git/index.js";
 import type { Io } from "../io.js";
 import { WRAPPED_YEAR } from "./allowlist.js";
 import { countAuthors, EMAIL_PATTERN, isBot, parseSelection, parseToggleAnswer, pickerQuestion, type AuthorCount } from "./authors.js";
@@ -147,14 +159,20 @@ async function askUntil<T>(ask: Ask, io: Io, question: string, parse: (answer: s
   }
 }
 
+/** The home folder: the default of every "Folder to scan" prompt, and what "~" means. */
+export function homeFolder(deps: Deps): string {
+  return deps.homeDir ?? os.homedir();
+}
+
 /** Repositories from folder arguments (all of them), or picked interactively. Null after printing why. */
-async function chooseRepos(ask: Ask, io: Io, folders: readonly string[]): Promise<RepoInfo[] | null> {
+async function chooseRepos(ask: Ask, io: Io, deps: Deps, folders: readonly string[]): Promise<RepoInfo[] | null> {
+  const home = homeFolder(deps);
   if (folders.length > 0) {
     const byPath = new Map<string, RepoInfo>();
     for (const folder of folders) {
-      const full = path.resolve(folder);
+      const full = resolveArgFolder(folder, home);
       if (!(await isDirectory(full))) {
-        io.err(`Not a folder: ${folder}`);
+        io.err(`Not a folder: ${full}`);
         return null;
       }
       for (const repo of await findRepos(full)) byPath.set(repo.path, repo);
@@ -167,13 +185,11 @@ async function chooseRepos(ask: Ask, io: Io, folders: readonly string[]): Promis
     return [...byPath.values()];
   }
 
-  const defaultFolder = path.dirname(process.cwd());
   let folder = "";
   for (;;) {
-    const answer = (await ask(`Folder to scan [${defaultFolder}]: `)).trim();
-    folder = path.resolve(answer === "" ? defaultFolder : answer);
+    folder = resolvePromptFolder(await ask(`Folder to scan [${home}]: `), home, home);
     if (await isDirectory(folder)) break;
-    io.err("That folder does not exist. Try again.");
+    io.err(noFolderMessage(folder));
   }
   io.out("Looking for git repositories...");
   const repos = await findRepos(folder);
@@ -230,7 +246,7 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
   io.out(`Saltus Wrapped ${WRAPPED_YEAR}. Your git history is read on this computer; nothing is uploaded unless you say so.`);
   io.out("");
 
-  const repos = await chooseRepos(ask, io, args.folders);
+  const repos = await chooseRepos(ask, io, s.ctx.deps, args.folders);
   if (!repos) return 1;
 
   const scanned = (await scan(io, repos)).filter((c) => !isBot(c.authorName, c.authorEmail));

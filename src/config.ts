@@ -36,7 +36,8 @@ export function resolveApiBase(env: NodeJS.ProcessEnv): ApiBase {
   return { ok: true, url: url.origin, nonDefault: url.origin !== API_BASE_URL };
 }
 
-/** The page where you confirm a login code. Built locally; never taken from a server response. */
-export function activationUrl(userCode: string): string {
-  return `${APP_BASE_URL}/cli/activate?code=${encodeURIComponent(userCode)}`;
-}
+/**
+ * The page where you type the login code. Built locally; never taken from a server response.
+ * The code is not put in the URL: the page asks for it, so a link alone can't approve a login.
+ */
+export const ACTIVATION_URL = `${APP_BASE_URL}/cli/activate`;

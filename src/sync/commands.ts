@@ -4,9 +4,9 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { ApiError, field, numberField, stringField } from "../api/client.js";
 import { credentialsForApi, fetchMe, loginFlow, MESSAGES } from "../auth/commands.js";
-import { findRepos, readCommits, type Commit, type RepoInfo } from "../git/index.js";
+import { findRepos, noFolderMessage, readCommits, resolveArgFolder, resolvePromptFolder, type Commit, type RepoInfo } from "../git/index.js";
 import { countAuthors, EMAIL_PATTERN, isBot, parseSelection } from "../wrapped/authors.js";
-import { pickEmails, pretickedEmails } from "../wrapped/command.js";
+import { homeFolder, pickEmails, pretickedEmails } from "../wrapped/command.js";
 import { plural } from "../wrapped/summary.js";
 import { collectPending, detectHost, IMPORT_DAYS, isoDay, tryFetch, type RepoPending } from "./collect.js";
 import { applyServerRepos, markRemoved, parseServerRepos, printRemoved, reconcileRepos } from "./reconcile.js";
@@ -227,6 +227,31 @@ export async function scheduleCommand(s: Session, on: boolean): Promise<number> 
   return 0;
 }
 
+export const RESTORE_HOURLY_QUESTION = "Turn hourly sync back on? (Y/n) ";
+export const RESTORE_HOURLY_HINT = "Hourly sync is off. To turn it back on, run: saltus sync --schedule on";
+
+/**
+ * After a new `saltus login`: logout removed the hourly sync, so if repos are connected and no
+ * schedule is installed, offer to put it back (default yes), installed as connect git does.
+ * Nothing happens if hourly sync was turned off on purpose (--schedule off) or no repo is connected.
+ * Without a terminal it only prints the command. Never changes the login's exit code.
+ */
+export async function offerHourlySync(s: Session): Promise<void> {
+  const { io, deps } = s.ctx;
+  const loaded = await s.states.load(s.ctx.api.origin);
+  if (loaded.kind === "other-api") return;
+  const state = loaded.state;
+  if (state.repos.length === 0 || state.auto_sync === false) return;
+  if (await readSchedule(deps.configDir)) return;
+  io.out("");
+  if (!s.canAsk) {
+    io.out(RESTORE_HOURLY_HINT);
+    return;
+  }
+  if (await s.confirm(RESTORE_HOURLY_QUESTION, true)) await scheduleCommand(s, true);
+  else io.out("Hourly sync stays off. To turn it on later, run: saltus sync --schedule on");
+}
+
 /** Removes an installed schedule (forget --all, logout). Silent when there is none. */
 export async function removeInstalledSchedule(s: Session): Promise<void> {
   const result = await removeSchedule(targetFrom(s.ctx.deps), true);
@@ -251,25 +276,26 @@ export const PICK_REPOS_QUESTION = "Which repositories? (e.g. 1,3 or 2-4, or all
  */
 async function pickRepos(s: Session, folders: readonly string[]): Promise<RepoInfo[] | null> {
   const { io } = s.ctx;
+  const home = homeFolder(s.ctx.deps);
   const byPath = new Map<string, RepoInfo>();
   let base: string;
   if (folders.length > 0) {
+    const fulls: string[] = [];
     for (const folder of folders) {
-      const full = path.resolve(folder);
+      const full = resolveArgFolder(folder, home);
       if (!(await isDirectory(full))) {
-        io.err(`Not a folder: ${folder}`);
+        io.err(`Not a folder: ${full}`);
         return null;
       }
+      fulls.push(full);
       for (const repo of await findRepos(full)) byPath.set(repo.path, repo);
     }
-    base = folders.length === 1 ? path.resolve(folders[0] ?? ".") : process.cwd();
+    base = fulls.length === 1 && fulls[0] ? fulls[0] : process.cwd();
   } else {
-    const suggested = path.dirname(process.cwd());
     for (;;) {
-      const answer = (await s.ask(`Folder to scan [${suggested}]: `)).trim();
-      base = path.resolve(answer === "" ? suggested : answer);
+      base = resolvePromptFolder(await s.ask(`Folder to scan [${home}]: `), home, home);
       if (await isDirectory(base)) break;
-      io.err("That folder does not exist. Try again.");
+      io.err(noFolderMessage(base));
     }
     io.out("Looking for git repositories...");
     for (const repo of await findRepos(base)) byPath.set(repo.path, repo);

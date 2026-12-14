@@ -48,8 +48,8 @@ Run `saltus` on its own for a small menu, or `saltus help <command>` for help on
 `saltus login` uses a device login, so you never type your password into the terminal:
 
 1. The CLI asks Saltus for a one-time code and shows it, for example `WDJB-MJHT`.
-2. It opens `https://product.saltusco.com/cli/activate?code=…` in your browser (or prints the link if it cannot). The CLI always builds this link itself.
-3. You sign in on the website, check that the code matches, and approve this computer.
+2. It opens `https://product.saltusco.com/cli/activate` in your browser (or prints the link if it cannot). The CLI always builds this link itself, and the code is never part of it.
+3. You sign in on the website, type the code shown in your terminal, and approve this computer.
 4. The CLI receives a key for this computer and saves it. It shows only the start of the key, never the whole thing.
 
 Use `--name "Work laptop"` to choose how this computer appears in Saltus (default: its hostname), and `--force` to log in again.
@@ -88,7 +88,7 @@ saltus status                 # account, repos, last sync, unsent commits, CLI v
   - **macOS:** a LaunchAgent `~/Library/LaunchAgents/com.saltusco.sync.plist` (every 3600 s), loaded for your user.
   - **Linux:** a systemd user timer `saltus-sync.timer`, or, without a systemd user session, one crontab line ending in `# saltus-sync` (no other line is touched).
 
-  It is removed by `saltus sync --schedule off`, `saltus forget --all` and `saltus logout`. `saltus status` shows whether it is installed and when it last ran, and tells you to run `saltus sync --schedule on` again if node or the CLI moved (for example after a Node upgrade). Each run respects `saltus pause`, and a lock file makes sure two syncs never overlap.
+  It is removed by `saltus sync --schedule off`, `saltus forget --all` and `saltus logout`. After `saltus login`, if you have connected repositories and hourly sync isn't installed (and you didn't turn it off with `--schedule off`), the CLI asks "Turn hourly sync back on? (Y/n)"; without a terminal it only prints the command to do it. `saltus status` shows whether it is installed and when it last ran, and tells you to run `saltus sync --schedule on` again if node or the CLI moved (for example after a Node upgrade). Each run respects `saltus pause`, and a lock file makes sure two syncs never overlap.
 - **Background sync:** if automatic sync is on and the last sync was over an hour ago, any `saltus` command starts `saltus sync --quiet` in the background afterwards. It never delays the command or prints anything. `saltus pause` stops it.
 - **Busy or offline:** if Saltus asks the CLI to slow down, or you're offline, nothing is lost: the rest is sent on a later sync. A commit Saltus refuses (for example a date in the future) is reported once and not retried.
 
@@ -115,10 +115,10 @@ saltus wrapped                 # pick a folder and repositories interactively
 saltus wrapped ~/code ~/work   # scan these folders (every repository found, 3 levels down)
 ```
 
-1. **Scan.** It reads commit metadata from local and remote-tracking branches with read-only git commands. Merge commits are skipped, and the same commit in two clones is counted once. Dates use each commit's author time in the author's own timezone.
+1. **Scan.** The folder prompt starts at your home folder; you can type a path relative to it, an absolute path, or `~/…`. It reads commit metadata from local and remote-tracking branches with read-only git commands. Merge commits are skipped, and the same commit in two clones is counted once. A git worktree is counted as part of its main repository, not as a repository of its own (the same applies to `connect git`). Dates use each commit's author time in the author's own timezone.
 2. **Which commits are yours?** It lists the commit authors (bots such as dependabot, renovate and github-actions are hidden) with the emails it thinks are yours already ticked: your `git config user.email` (global and per repository) and, if you're logged in, your Saltus account email. Type numbers to tick or untick, then press Enter.
 3. **Teaser.** Your commits, longest streak, busiest hour, biggest day and top language, computed offline.
-4. **Your card (optional).** Say yes to "Get your full card?" and the CLI logs you in if needed, warns you if you already have a 2026 Wrapped (uploading replaces it), shows exactly what will be uploaded and asks again. After the upload it prints your persona and your share link (`https://product.saltusco.com/wrapped/…`), and offers to open it.
+4. **Your card (optional).** Say yes to "Get your full card?" and the CLI logs you in if needed, warns you if you already have a 2026 Wrapped (uploading replaces it), shows exactly what will be uploaded and asks again. After the upload it prints your persona and your share link (`https://product.saltusco.com/wrapped/…`), and offers to open it. If the upload replaced an earlier card, the link is opened with `?v=…` added, so your browser shows the new card rather than a cached copy.
 
 **What is uploaded:** commits per day and per hour of the week, the number of repositories, lines added and removed (lock files, minified files and `node_modules/`, `dist/`, `build/`, `out/`, `vendor/`, `.next/`, `coverage/` don't count), how many changed files were in each language (from a fixed list; Markdown, JSON, YAML and TOML aren't counted) and up to three words from your commit subjects, only from a fixed list of neutral developer words, such as "fix" or "login".
 

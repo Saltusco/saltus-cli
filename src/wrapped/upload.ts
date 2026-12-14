@@ -36,6 +36,11 @@ export function isShareUrl(url: string): boolean {
   return url.startsWith(SHARE_PREFIX) && /^[A-Za-z0-9_-]{1,64}$/.test(url.slice(SHARE_PREFIX.length));
 }
 
+/** A checked share link with `?v=<time>` added, so a browser fetches the card again instead of showing a cached one. */
+export function cacheBusted(shareUrl: string, now: number): string {
+  return `${shareUrl}?v=${Math.max(0, Math.trunc(now))}`;
+}
+
 /** Removes control characters (terminal escapes) from a server-provided string. */
 function clean(text: string, max = 80): string {
   return text.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, max);
@@ -89,7 +94,8 @@ export async function uploadFlow(s: Session, upload: WrappedUpload, rerun: strin
 
   const total = totalCommits(upload);
   const existing = await api.request("GET", WRAPPED_PATH, { key, signal: s.signal });
-  if (existing.status === 200) {
+  const replacing = existing.status === 200;
+  if (replacing) {
     const before = numberField(field(field(existing.data, "card"), "stats"), "total_commits");
     const count = before === undefined ? "" : ` (${plural(before, "commit")})`;
     io.out(
@@ -127,7 +133,8 @@ export async function uploadFlow(s: Session, upload: WrappedUpload, rerun: strin
 
   // --yes never opens a browser on its own; it only skips the questions before the upload.
   if (io.interactive && !s.yes && (await s.confirm("Open in your browser? (Y/n) ", true))) {
-    const opened = await deps.openUrl(url);
+    // A replaced card keeps its link, so the browser may still have the old one cached.
+    const opened = await deps.openUrl(replacing ? cacheBusted(url, deps.now()) : url);
     if (!opened) io.out("Could not open your browser. Use the link above.");
   }
   return 0;

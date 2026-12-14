@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { ApiError, detailText, numberField, stringField, field, type ApiClient } from "../api/client.js";
-import { activationUrl, APP_BASE_URL } from "../config.js";
+import { ACTIVATION_URL, APP_BASE_URL } from "../config.js";
 import type { Deps } from "../deps.js";
 import { safeText, type Io } from "../io.js";
 import { removeSchedule, targetFrom } from "../sync/schedule.js";
@@ -197,15 +197,16 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
   const interval = Math.min(Math.max(numberField(start.data, "interval") ?? 5, 1), 60);
   const expiresIn = Math.min(Math.max(numberField(start.data, "expires_in") ?? 600, 30), 1800);
 
-  // SECURITY: the URL is built locally. verification_url from the server is ignored.
-  const url = activationUrl(userCode);
-  io.out("To log in, confirm this code in your browser:");
-  io.out("");
-  io.out(`    ${userCode}`);
+  // SECURITY: the URL is fixed and built locally; verification_url from the server is ignored.
+  // The code is never put in the URL: you type it on the page.
+  const url = ACTIVATION_URL;
+  io.out("To log in, open this page and enter the code below:");
   io.out("");
   io.out(`  ${url}`);
   io.out("");
-  const opened = url.startsWith(`${APP_BASE_URL}/cli/activate?code=`) && (await deps.openUrl(url));
+  io.out(`    Your code: ${userCode}`);
+  io.out("");
+  const opened = await deps.openUrl(url);
   io.out(opened ? "Opened your browser. If it did not open, use the link above." : "Open the link above in your browser.");
   io.out("Waiting for approval... (press Ctrl+C to cancel)");
 

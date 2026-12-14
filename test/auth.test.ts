@@ -144,13 +144,17 @@ describe("login", () => {
     expect(acl).not.toMatch(/Everyone|BUILTIN\\Users|Authenticated Users/i);
   });
 
-  it("always opens and prints APP_BASE_URL/cli/activate?code=…, ignoring the server's verification_url", async () => {
+  it("always opens and prints APP_BASE_URL/cli/activate without the code, ignoring the server's verification_url", async () => {
     api.routes.set("POST /api/v1/cli/device/start", START_OK);
     api.routes.set("POST /api/v1/cli/device/poll", { status: 200, body: { status: "denied" } });
     const { out } = await cli(["login"]);
-    const expected = `${APP_BASE_URL}/cli/activate?code=${USER_CODE}`;
+    const expected = "https://product.saltusco.com/cli/activate";
+    expect(`${APP_BASE_URL}/cli/activate`).toBe(expected);
     expect(opened).toEqual([expected]);
     expect(out).toContain(expected);
+    expect(out).toContain(USER_CODE);
+    expect(out).not.toContain("?code=");
+    expect(opened.some((u) => u.includes("code="))).toBe(false);
     expect(out).not.toContain("evil.example.net");
   });
 
