@@ -50,6 +50,8 @@ export interface SyncState {
   version: 1;
   /** The Saltus API these repos are registered with. */
   api_base_url: string;
+  /** Background sync and queued work are bound to this account once authorised. */
+  account_id?: string;
   repos: RepoState[];
   /** Commit emails the user picked and verified. Commits by any other email are never sent. */
   emails: string[];
@@ -137,6 +139,7 @@ export function parseState(raw: unknown): SyncState | null {
   return {
     version: 1,
     api_base_url: raw.api_base_url,
+    ...(typeof raw.account_id === "string" && raw.account_id ? { account_id: raw.account_id } : {}),
     repos,
     emails: strings(raw.emails),
     paused: raw.paused === true,

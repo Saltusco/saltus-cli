@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { ApiError, field, stringField, type ApiResponse } from "../api/client.js";
 import { credentialsForApi } from "../auth/commands.js";
+import { loadSyncCredential } from "../auth/store.js";
 import { repoHere } from "./collect.js";
 import { clean, detailOf, isoWithOffset, loadState, localTime, PATHS, reportFailure, requireKey, updateState, type Session } from "./session.js";
 import type { JournalDraft } from "./state.js";
@@ -167,6 +168,11 @@ async function writeEntry(s: Session, argv: readonly string[]): Promise<number> 
   }
   const state = await loadState(s);
   if (!state) return 1;
+  const credentials = await credentialsForApi(s.ctx);
+  if (credentials && state.account_id && credentials.account_id !== state.account_id) {
+    io.err("This CLI profile has work saved for a different Saltus account. Sign in to the original account.");
+    return 1;
+  }
   const here = await repoHere(state, deps.cwd ? deps.cwd() : process.cwd());
   const draft: JournalDraft = {
     client_id: randomUUID(),
@@ -184,8 +190,12 @@ async function writeEntry(s: Session, argv: readonly string[]): Promise<number> 
   });
   const where = here ? ` (${here.repo.label}${here.branch ? `, ${here.branch}` : ""})` : "";
 
-  const credentials = await credentialsForApi(s.ctx);
   if (!credentials) {
+    const background = await loadSyncCredential(deps.configDir, s.ctx.api.origin);
+    if (state.auto_sync && background && background.account_id === state.account_id) {
+      io.out(`Saved on this computer${where}. It will be sent on the next hourly sync.`);
+      return 0;
+    }
     io.out(`Saved on this computer${where}. It will be sent after you log in (saltus login) and sync.`);
     return 0;
   }

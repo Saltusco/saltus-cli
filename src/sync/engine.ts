@@ -1,5 +1,7 @@
 import { ApiError, field, numberField, stringField, type ApiResponse } from "../api/client.js";
 import { plural } from "../wrapped/summary.js";
+import { credentialsForApi } from "../auth/commands.js";
+import { loadSyncCredential, syncCredentialStore } from "../auth/store.js";
 import { collectPending, type CommitPayload, type RepoPending } from "./collect.js";
 import { BACKGROUND_ENV } from "./background.js";
 import { flushJournalQueue } from "./journal.js";
@@ -210,10 +212,15 @@ export async function syncCommand(s: Session, options: SyncOptions): Promise<num
   const say = (text: string): void => {
     if (!options.quiet) io.out(text);
   };
-  // `sync --quiet` outside the after-command background sync is the scheduled run: note when it ran.
-  if (options.quiet && !deps.env[BACKGROUND_ENV]) await recordScheduledRun(deps.configDir, deps.now());
   const state = await loadState(s);
   if (!state) return 1;
+  const background = options.quiet ? await loadSyncCredential(deps.configDir, s.ctx.api.origin) : null;
+  if (options.quiet) {
+    if (state.account_id && state.auto_sync !== true) return 0;
+    if (state.account_id && background?.account_id !== state.account_id) return 0;
+    if (!background && !(await credentialsForApi(s.ctx))) return 0;
+    if (!deps.env[BACKGROUND_ENV]) await recordScheduledRun(deps.configDir, deps.now());
+  }
   if (state.paused) {
     say("Sync is paused. Run saltus resume to start it again.");
     return 0;
@@ -227,7 +234,7 @@ export async function syncCommand(s: Session, options: SyncOptions): Promise<num
     say(`Saltus asked the CLI to wait. Sync again after ${localTime(state.rate_limited_until)}.`);
     return 0;
   }
-  const key = await requireKey(s);
+  const key = background?.key ?? await requireKey(s);
   if (!key) return 1;
   if (!(await s.states.lock(now))) {
     say("A sync is already running.");
@@ -238,7 +245,8 @@ export async function syncCommand(s: Session, options: SyncOptions): Promise<num
       st.last_attempt_at = new Date(now).toISOString();
       st.rate_limited_until = null;
     });
-    return await syncLocked(s, key, state, options, say);
+    const syncSession = background ? { ...s, ctx: { ...s.ctx, store: syncCredentialStore(deps.configDir) } } : s;
+    return await syncLocked(syncSession, key, state, options, say);
   } catch (error) {
     if (error instanceof ApiError && error.kind !== "redirect") {
       io.err(SYNC_MESSAGES.offline);

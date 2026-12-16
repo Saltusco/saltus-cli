@@ -96,6 +96,7 @@ export function runGit(
   args: readonly string[],
   timeoutMs: number = DEFAULT_GIT_TIMEOUT_MS,
   extraEnv: Readonly<Record<string, string>> = {},
+  signal?: AbortSignal,
 ): Promise<string> {
   const git = gitExecutable();
   if (!git) return Promise.reject(new GitError("git was not found. Install git and make sure it is on your PATH.", "not-found"));
@@ -107,6 +108,7 @@ export function runGit(
         cwd,
         env: gitEnv(extraEnv),
         timeout: timeoutMs,
+        signal,
         maxBuffer: 512 * 1024 * 1024,
         windowsHide: true,
         encoding: "utf8",

@@ -20,7 +20,7 @@ import { previewCommand, syncCommand } from "./sync/engine.js";
 import { journalCommand } from "./sync/journal.js";
 import { withSession } from "./sync/session.js";
 import { runMenu } from "./menu.js";
-import { updateCommand } from "./update.js";
+import { notifyAboutUpdate, updateCommand } from "./update.js";
 import { getVersion } from "./version.js";
 import { notesCommand, statsCommand, toolsCommand } from "./info.js";
 import { wrappedCommand } from "./wrapped/command.js";
@@ -119,11 +119,20 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   }
   if (apiBase.nonDefault) io.err(`Using a non-default Saltus API: ${apiBase.url}`);
 
+  const version = getVersion();
+  const auth = (): AuthContext => ({
+    io,
+    api: new ApiClient(apiBase.url, version, deps.timeoutMs),
+    nonDefaultApi: apiBase.nonDefault,
+    store: new CredentialStore(deps.configDir),
+    deps,
+    version,
+  });
   const [first, ...rest] = argv;
 
   if (first === undefined && io.interactive) {
     // No arguments in a terminal: a small menu. Without a terminal it falls through to plain help.
-    const chosen = await runMenu(io, deps);
+    const chosen = await runMenu(auth());
     return chosen ? run(chosen, io, overrides) : 0;
   }
 
@@ -157,15 +166,19 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
     return 0;
   }
 
-  const version = getVersion();
-  const auth = (): AuthContext => ({
-    io,
-    api: new ApiClient(apiBase.url, version, deps.timeoutMs),
-    nonDefaultApi: apiBase.nonDefault,
-    store: new CredentialStore(deps.configDir),
-    deps,
-    version,
-  });
+  if (io.interactive && deps.showCommandPreviews && !after.includes("--quiet")) {
+    const action = cmd.name === "wrapped"
+      ? after.includes("--delete")
+        ? "Delete your published Wrapped card after confirmation."
+        : "Choose folders, repositories and commit emails. See a local preview, then choose whether to upload a shareable card."
+      : cmd.name === "repos" && after[0] === "add"
+        ? "Pick local repositories and commit emails, then confirm before importing."
+        : cmd.name === "sync" && after.includes("--schedule")
+          ? "Change whether Saltus syncs automatically every hour."
+          : cmd.summary;
+    io.out(action);
+    io.out("");
+  }
   if (cmd.name === "wrapped") return wrappedCommand(auth(), after);
   if (cmd.name === "login") return loginCommand(auth(), after);
   if (cmd.name === "logout") return logout(auth());
@@ -199,4 +212,14 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
 
   // Every command in COMMANDS is handled above.
   throw new Error(`No handler for saltus ${cmd.name}.`);
+}
+
+/** Runs the command first so a registry check cannot delay its first prompt. */
+export async function runInteractiveCli(argv: readonly string[], io: Io = defaultIo, deps = defaultDeps()): Promise<number> {
+  const code = await run(argv, io, { ...deps, showCommandPreviews: true });
+  if (code === 0 && findCommand(argv) && argv[0] !== "help" && argv[0] !== "update" &&
+      !argv.some((arg) => arg === "--quiet" || arg === "--help" || arg === "-h")) {
+    await notifyAboutUpdate(io, deps, getVersion());
+  }
+  return code;
 }

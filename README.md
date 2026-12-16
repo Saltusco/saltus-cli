@@ -13,7 +13,7 @@ npm install -g @saltusco/cli
 saltus --version
 ```
 
-Run `saltus` on its own for a small menu, or `saltus help <command>` for help on one command. `saltus update` checks npm for a newer version and prints the command to update; it never installs anything itself.
+Run `saltus` on its own for a menu tailored to your login and connected repos. Notes filters search your latest 50 notes. Requests, projects and the full dashboard open in your browser. Use `saltus help` for all commands, or `saltus help <command>` for help on one command. `saltus update` checks npm for a newer version and prints the command to update; it never installs anything itself.
 
 ## Commands
 
@@ -62,7 +62,7 @@ Use `--name "Work laptop"` to choose how this computer appears in Saltus (defaul
 | macOS | `~/Library/Application Support/saltus` | file `0600`, folder `0700` |
 | Linux | `$XDG_CONFIG_HOME/saltus` or `~/.config/saltus` | file `0600`, folder `0700` |
 
-**Logging out:** `saltus logout` revokes the key on the server and always deletes it from this computer, even when offline. You can also revoke any computer from the website in **Settings → Computers**, for example a laptop you no longer have.
+**Logging out:** `saltus logout` revokes the interactive key and removes it from this computer even when offline. If you approved separate background sync, uploads keep running for that account. Revoke the computer in **Settings → Computers** to stop both forms of access. If you sign back in, approve the same Saltus account to keep the existing setup.
 
 `saltus whoami` shows the account you are logged in as. `saltus status` shows whether you are logged in, your repos and sync state, and (when logged in) your totals on Saltus. Logged out, it works without contacting the server.
 
@@ -88,7 +88,7 @@ saltus status                 # account, repos, last sync, unsent commits, CLI v
   - **macOS:** a LaunchAgent `~/Library/LaunchAgents/com.saltusco.sync.plist` (every 3600 s), loaded for your user.
   - **Linux:** a systemd user timer `saltus-sync.timer`, or, without a systemd user session, one crontab line ending in `# saltus-sync` (no other line is touched).
 
-  It is removed by `saltus sync --schedule off`, `saltus forget --all` and `saltus logout`. After `saltus login`, if you have connected repositories and hourly sync isn't installed (and you didn't turn it off with `--schedule off`), the CLI asks "Turn hourly sync back on? (Y/n)"; without a terminal it only prints the command to do it. `saltus status` shows whether it is installed and when it last ran, and tells you to run `saltus sync --schedule on` again if node or the CLI moved (for example after a Node upgrade). Each run respects `saltus pause`, and a lock file makes sure two syncs never overlap.
+  Explicitly turn hourly sync on with `saltus sync --schedule on`, or approve it when connecting repos. With separate background approval the schedule survives CLI sign-out. `saltus sync --schedule off` removes the task and ends the background permission, while `saltus forget --all` also clears local sync data. On an older backend the schedule uses the interactive key and is still removed on logout. If an old schedule was removed, `saltus login` can offer to restore it. Run `saltus status` to check the schedule and its last run or diagnose a moved executable. The scheduler respects `saltus pause` and uses a lock to prevent overlap.
 - **Background sync:** if automatic sync is on and the last sync was over an hour ago, any `saltus` command starts `saltus sync --quiet` in the background afterwards. It never delays the command or prints anything. `saltus pause` stops it.
 - **Busy or offline:** if Saltus asks the CLI to slow down, or you're offline, nothing is lost: the rest is sent on a later sync. A commit Saltus refuses (for example a date in the future) is reported once and not retried.
 
@@ -156,7 +156,7 @@ saltus wrapped --delete        # asks first; add --yes to skip the question
 - commits by other people, bots or unverified emails
 - environment variables
 
-`saltus preview` shows exactly what the next sync would send before anything leaves your machine. The CLI has no telemetry, analytics or crash reporting. Apart from `git fetch` to your own remotes (see [Commit sync](#commit-sync)), it only talks to Saltus and, for `saltus update`, to the npm registry (sending nothing but the package name).
+`saltus preview` shows exactly what the next sync would send before anything leaves your machine. The CLI has no telemetry, analytics or crash reporting. Apart from `git fetch` to your own remotes (see [Commit sync](#commit-sync)), it talks to Saltus and checks the npm registry for this package's latest version. Interactive commands check at most once every 24 hours. Set `SALTUS_NO_UPDATE_NOTICE=1` to turn off automatic checks. `saltus update` still works on request.
 
 ## Removing your data and uninstalling
 

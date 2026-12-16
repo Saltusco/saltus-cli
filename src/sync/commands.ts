@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { stat } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { ApiError, field, numberField, stringField } from "../api/client.js";
 import { credentialsForApi, fetchMe, loginFlow, MESSAGES } from "../auth/commands.js";
-import { findRepos, noFolderMessage, readCommits, resolveArgFolder, resolvePromptFolder, type Commit, type RepoInfo } from "../git/index.js";
+import { loadSyncCredential, syncCredentialStore } from "../auth/store.js";
+import { discoverRepos, readCommits, type Commit, type RepoInfo } from "../git/index.js";
 import { countAuthors, EMAIL_PATTERN, isBot, parseSelection } from "../wrapped/authors.js";
 import { homeFolder, pickEmails, pretickedEmails } from "../wrapped/command.js";
 import { plural } from "../wrapped/summary.js";
@@ -51,12 +51,12 @@ function notConnected(s: Session, name: string): number {
 /** Saved credentials, logging in first if needed. */
 async function keyOrLogin(s: Session): Promise<string | null> {
   const existing = await credentialsForApi(s.ctx);
-  if (existing) return existing.key;
+  if (existing) return requireKey(s);
   s.ctx.io.out("First, log in to Saltus.");
   const code = await loginFlow(s.ctx, { force: false, name: undefined }, s.signal);
   if (code !== 0) return null;
   s.ctx.io.out("");
-  return (await credentialsForApi(s.ctx))?.key ?? null;
+  return requireKey(s);
 }
 
 // ---------------------------------------------------------------- connect git
@@ -78,6 +78,9 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
   io.out("");
   const key = await keyOrLogin(s);
   if (!key) return 1;
+  const found = await pickRepos(s, argv);
+  if (!found) return 1;
+  s.signal.throwIfAborted();
 
   // Repos removed on saltusco.com are dropped first, so they can be connected again here.
   if (initial.repos.length > 0) {
@@ -85,9 +88,6 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
     await printRemoved(s);
   }
   const current = (await loadState(s)) ?? initial;
-
-  const found = await pickRepos(s, argv);
-  if (!found) return 1;
 
   // Labels and hosts for the repos that are new.
   const connectedPaths = new Map(current.repos.map((r) => [r.path, r]));
@@ -184,7 +184,7 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
   io.out("");
   // Hourly sync is on by default (no question): the same code as `saltus sync --schedule on`.
   // If it can't be installed, scheduleCommand says so and connecting still succeeds.
-  await scheduleCommand(s, true);
+  await scheduleCommand(s, true, { fromConnect: true });
   return 0;
 }
 
@@ -193,19 +193,79 @@ export async function connectCommand(s: Session, argv: readonly string[]): Promi
 export const HOURLY_ON_MESSAGE =
   "Hourly sync is on: new commits are sent in the background every hour while your computer is on, so your journal stays up to date. To turn it off: saltus sync --schedule off";
 
-/** `saltus sync --schedule on|off`. connect git turns it on by default. */
-export async function scheduleCommand(s: Session, on: boolean): Promise<number> {
-  const { io, deps } = s.ctx;
+const AUTHORIZATION_PATH = "/api/v1/cli/sync/authorization";
+
+async function disableBackgroundAuthorization(s: Session): Promise<void> {
+  const { api, deps, io } = s.ctx;
+  const saved = await loadSyncCredential(deps.configDir, api.origin);
+  if (!saved) return;
+  try {
+    const res = await api.request("DELETE", AUTHORIZATION_PATH, { key: saved.key, signal: s.signal });
+    if (res.status !== 200 && res.status !== 204 && res.status !== 401) throw new Error("Revocation failed");
+  } catch {
+    io.err("Background sync was removed here. To revoke this computer on Saltus, use Settings → Computers.");
+  }
+  await syncCredentialStore(deps.configDir).clear();
+}
+
+/** `saltus sync --schedule on|off`. First-time users can opt in after connecting. */
+export async function scheduleCommand(s: Session, on: boolean, { fromConnect = false } = {}): Promise<number> {
+  const { io, deps, api, store } = s.ctx;
   const state = await loadState(s);
   if (!state) return 1;
   const target = targetFrom(deps);
   if (on) {
-    if (!(await credentialsForApi(s.ctx))) {
+    const foreground = await credentialsForApi(s.ctx);
+    if (!foreground) {
       io.err(MESSAGES.notLoggedIn);
       return 1;
     }
+    if (state.account_id && foreground.account_id !== state.account_id) {
+      io.err("These repositories and queued notes belong to a different Saltus account.");
+      return 1;
+    }
+    const existing = await loadSyncCredential(deps.configDir, api.origin);
+    if (existing && (state.account_id !== existing.account_id || foreground.account_id !== existing.account_id)) {
+      io.err("This computer is already authorised to sync for a different Saltus account.");
+      return 1;
+    }
+    const shouldAuthorize = !existing && (!fromConnect || foreground.background_sync_available === true);
+    if (shouldAuthorize && fromConnect &&
+        !(await s.confirm("Allow this computer to sync hourly, even after you sign out of the CLI? (y/N) ", false))) {
+      io.out("Hourly sync stays off. Turn it on later with: saltus sync --schedule on");
+      return 0;
+    }
+    let authorisation: { key: string; accountId: string } | undefined;
+    if (shouldAuthorize) {
+      try {
+        const res = await api.request("POST", AUTHORIZATION_PATH, { key: foreground.key, signal: s.signal });
+        if (res.status === 200) {
+          const key = stringField(res.data, "key");
+          const accountId = stringField(res.data, "account_id");
+          if (!key?.startsWith("slt_sync_") || !accountId ||
+              (foreground.account_id && foreground.account_id !== accountId)) throw new Error("Invalid authorisation");
+          authorisation = { key, accountId };
+        } else if (res.status !== 404 || state.account_id || foreground.background_sync_available) {
+          throw new Error("Authorization unavailable");
+        }
+      } catch {
+        io.err("Saltus couldn’t authorise background sync. Try again while signed in.");
+        return 1;
+      }
+    }
+    if (authorisation) {
+      const { key, accountId } = authorisation;
+      await store.save({ ...foreground, account_id: accountId, background_sync_available: true });
+      await updateState(s, (st) => { st.account_id = accountId; });
+      const saved = await syncCredentialStore(deps.configDir).save({
+        key, key_prefix: key.slice(0, 13), api_base_url: api.origin,
+        created_at: new Date(deps.now()).toISOString(), account_id: accountId,
+      });
+      if (saved.warning) io.err(saved.warning);
+    }
     const result = await installSchedule(target);
     if (!result.ok) {
+      if (authorisation) await disableBackgroundAuthorization(s);
       io.err(`Hourly sync could not be turned on: ${result.problem}. Run saltus sync whenever you like, or try again with: saltus sync --schedule on`);
       return 1;
     }
@@ -213,12 +273,14 @@ export async function scheduleCommand(s: Session, on: boolean): Promise<number> 
       st.auto_sync = true;
     });
     io.out(HOURLY_ON_MESSAGE);
+    if (authorisation || existing) io.out("Hourly uploads continue after CLI sign-out. To revoke this computer, go to Settings → Computers.");
     return 0;
   }
   const result = await removeSchedule(target);
   await updateState(s, (st) => {
     st.auto_sync = false;
   });
+  await disableBackgroundAuthorization(s);
   if (result.problem) {
     io.err(`Couldn't fully remove the hourly sync: ${result.problem}.`);
     return 1;
@@ -248,7 +310,11 @@ export async function offerHourlySync(s: Session): Promise<void> {
     io.out(RESTORE_HOURLY_HINT);
     return;
   }
-  if (await s.confirm(RESTORE_HOURLY_QUESTION, true)) await scheduleCommand(s, true);
+  const canKeepSync = (await credentialsForApi(s.ctx))?.background_sync_available === true;
+  const question = canKeepSync
+    ? "Turn hourly sync back on, including after CLI sign-out? (y/N) "
+    : RESTORE_HOURLY_QUESTION;
+  if (await s.confirm(question, !canKeepSync)) await scheduleCommand(s, true);
   else io.out("Hourly sync stays off. To turn it on later, run: saltus sync --schedule on");
 }
 
@@ -259,59 +325,28 @@ export async function removeInstalledSchedule(s: Session): Promise<void> {
   if (result.problem) s.ctx.io.err(`Couldn't remove the hourly sync: ${result.problem}.`);
 }
 
-async function isDirectory(p: string): Promise<boolean> {
-  try {
-    return (await stat(p)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 export const PICK_REPOS_QUESTION = "Which repositories? (e.g. 1,3 or 2-4, or all): ";
 
 /**
- * Finds repositories (the Wrapped finder) in the given folders, or in a folder you type, and
+ * Finds repositories (the Wrapped finder) in the given folders, or in folders you type, and
  * lets you pick. With more than one, the numbered list is always shown and there is no default:
  * Enter alone asks again; "all" picks every one. Null after printing why.
  */
 async function pickRepos(s: Session, folders: readonly string[]): Promise<RepoInfo[] | null> {
   const { io } = s.ctx;
   const home = homeFolder(s.ctx.deps);
-  const byPath = new Map<string, RepoInfo>();
-  let base: string;
-  if (folders.length > 0) {
-    const fulls: string[] = [];
-    for (const folder of folders) {
-      const full = resolveArgFolder(folder, home);
-      if (!(await isDirectory(full))) {
-        io.err(`Not a folder: ${full}`);
-        return null;
-      }
-      fulls.push(full);
-      for (const repo of await findRepos(full)) byPath.set(repo.path, repo);
-    }
-    base = fulls.length === 1 && fulls[0] ? fulls[0] : process.cwd();
-  } else {
-    for (;;) {
-      base = resolvePromptFolder(await s.ask(`Folder to scan [${home}]: `), home, home);
-      if (await isDirectory(base)) break;
-      io.err(noFolderMessage(base));
-    }
-    io.out("Looking for git repositories...");
-    for (const repo of await findRepos(base)) byPath.set(repo.path, repo);
-  }
-  const repos = [...byPath.values()];
-  if (repos.length === 0) {
-    io.out("No git repositories found there (searched 3 levels down).");
-    return null;
-  }
+  const found = await discoverRepos(folders, home, io, s);
+  if (!found) return null;
+  const { repos, roots, summary } = found;
+  const base = roots.length === 1 ? roots[0] : folders.length > 0 ? process.cwd() : undefined;
+  const multiInteractive = folders.length === 0 && roots.length > 1;
   const name = (r: RepoInfo): string =>
-    `${path.relative(base, r.path) || r.name}${r.shallow ? "  (shallow clone: history incomplete)" : ""}`;
+    `${base ? path.relative(base, r.path) || r.name : r.path}${r.shallow ? "  (shallow clone: history incomplete)" : ""}`;
   if (repos.length === 1 && repos[0]) {
-    io.out(`Found 1 repository: ${name(repos[0])}`);
+    io.out(`${summary}: ${name(repos[0])}`);
     return repos;
   }
-  io.out(`Found ${repos.length} repositories:`);
+  io.out(multiInteractive ? `${summary}.` : `${summary}:`);
   repos.forEach((r, i) => io.out(`  ${String(i + 1).padStart(2)}. ${name(r)}`));
   for (;;) {
     const answer = (await s.ask(PICK_REPOS_QUESTION)).trim();
@@ -834,6 +869,7 @@ export async function forgetCommand(s: Session, argv: readonly string[]): Promis
   }
   await s.states.clear();
   await removeInstalledSchedule(s);
+  await disableBackgroundAuthorization(s);
   const n = (name: string): number => numberField(res.data, name) ?? 0;
   io.out(
     `Deleted ${plural(n("deleted_repos"), "repo")}, ${plural(n("deleted_commits"), "commit")} and ` +

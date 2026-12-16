@@ -9,6 +9,8 @@ export interface Credentials {
   /** The API this key belongs to. A key is only ever sent to this origin. */
   readonly api_base_url: string;
   readonly created_at: string;
+  readonly account_id?: string;
+  readonly background_sync_available?: boolean;
 }
 
 export const CREDENTIALS_FILE = "credentials.json";
@@ -71,10 +73,11 @@ export class CredentialStore {
   constructor(
     readonly dir: string = defaultConfigDir(),
     private readonly platform: NodeJS.Platform = process.platform,
+    private readonly filename: string = CREDENTIALS_FILE,
   ) {}
 
   get file(): string {
-    return path.join(this.dir, CREDENTIALS_FILE);
+    return path.join(this.dir, this.filename);
   }
 
   async load(): Promise<Credentials | null> {
@@ -93,7 +96,7 @@ export class CredentialStore {
 
     // Write a private temp file, lock it down, then move it into place,
     // so the credentials file never exists with looser permissions.
-    const temp = path.join(this.dir, `.credentials-${process.pid}-${Date.now()}.tmp`);
+    const temp = path.join(this.dir, `.${this.filename}-${process.pid}-${Date.now()}.tmp`);
     await writeFile(temp, JSON.stringify(credentials, null, 2) + "\n", { mode: 0o600, flag: "wx" });
     let warning: string | undefined;
     try {
@@ -115,4 +118,13 @@ export class CredentialStore {
   async clear(): Promise<void> {
     await rm(this.file, { force: true });
   }
+}
+
+export function syncCredentialStore(dir: string): CredentialStore {
+  return new CredentialStore(dir, process.platform, "sync-credentials.json");
+}
+
+export async function loadSyncCredential(dir: string, origin: string): Promise<Credentials | null> {
+  const saved = await syncCredentialStore(dir).load();
+  return saved?.api_base_url === origin && saved.key.startsWith("slt_sync_") && saved.account_id ? saved : null;
 }

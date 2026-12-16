@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { CredentialStore } from "../auth/store.js";
+import { CredentialStore, loadSyncCredential } from "../auth/store.js";
 import { StateStore, type SyncState } from "./state.js";
 
 /** A background sync starts when the last one was longer ago than this. */
@@ -55,8 +55,11 @@ export async function maybeStartBackgroundSync(options: BackgroundOptions): Prom
     const states = new StateStore(options.configDir);
     const state = await states.read();
     if (!state || state.api_base_url !== options.apiOrigin || !backgroundSyncDue(state, options.now)) return false;
-    const credentials = await new CredentialStore(options.configDir).load();
+    const credentials = state.account_id
+      ? await loadSyncCredential(options.configDir, options.apiOrigin)
+      : await new CredentialStore(options.configDir).load();
     if (!credentials || credentials.api_base_url !== options.apiOrigin) return false;
+    if (state.account_id && credentials.account_id !== state.account_id) return false;
     // Record the launch first, so a burst of commands starts one sync, not many.
     await states.update(options.apiOrigin, (st) => {
       st.last_attempt_at = new Date(options.now).toISOString();

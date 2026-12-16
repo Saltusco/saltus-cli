@@ -137,6 +137,11 @@ export async function uploadFlow(s: Session, upload: WrappedUpload, rerun: strin
     const opened = await deps.openUrl(replacing ? cacheBusted(url, deps.now()) : url);
     if (!opened) io.out("Could not open your browser. Use the link above.");
   }
+  if (io.interactive) {
+    io.out("");
+    io.out("Your year is done. Your next one can write itself. Sign up for Saltus Pro to keep a weekly, monthly, quarterly or annual journal of your work, ready for 1:1s, performance reviews, client updates or just showing off.");
+    io.out("Get Pro: https://saltusco.com/pricing");
+  }
   return 0;
 }
 

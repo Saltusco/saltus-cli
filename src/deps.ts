@@ -29,6 +29,8 @@ export interface Deps {
   readonly cliPath?: string;
   /** The npm registry `saltus update` asks. Unset: https://registry.npmjs.org. Tests use a local fake. */
   readonly registryUrl?: string;
+  /** Print the preview when running through an injected interactive terminal. */
+  readonly showCommandPreviews?: boolean;
   /**
    * Asks a question and resolves to the typed answer. Unset: the CLI reads the terminal
    * (see wrapped/command.ts). Tests set it to script the answers.

@@ -109,7 +109,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: "notes",
     summary: "Show your latest notes, newest first, each with its link",
-    usage: ["saltus notes [--limit N]   (default 10, at most 50)"],
+    usage: ["saltus notes [--limit N]   (default 10, at most 50)", "saltus notes --kind weekly|monthly|quarterly|annual|on_demand"],
     example: "saltus notes --limit 5",
   },
   {

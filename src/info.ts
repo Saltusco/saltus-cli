@@ -91,7 +91,9 @@ interface Note {
 /** `saltus notes [--limit N]`: your latest notes, newest first, each with its link. */
 export async function notesCommand(s: Session, argv: readonly string[]): Promise<number> {
   const { io } = s.ctx;
-  const limit = parseNotesArgs(argv);
+  const kind = argv[0] === "--kind" ? argv[1] : undefined;
+  const filtered = kind && ["weekly", "monthly", "quarterly", "annual", "on_demand"].includes(kind) && argv.length === 2;
+  const limit = filtered ? MAX_NOTES : parseNotesArgs(argv);
   if (limit === null) {
     io.err(NOTES_USAGE);
     return 1;
@@ -108,9 +110,12 @@ export async function notesCommand(s: Session, argv: readonly string[]): Promise
     url: safeUrl(field(n, "url")),
   }));
   notes.sort((a, b) => b.end.localeCompare(a.end) || b.start.localeCompare(a.start) || b.createdAt.localeCompare(a.createdAt));
-  const shown = notes.slice(0, limit);
+  const shown = filtered
+    ? notes.filter(n => n.kind === kind || (kind === "on_demand" && n.kind === "custom"))
+    : notes.slice(0, limit);
+  if (filtered) io.out("Filtered from your latest 50 notes. See all at https://product.saltusco.com/reports");
   if (shown.length === 0) {
-    io.out("No notes yet.");
+    io.out(filtered ? "No matches in recent notes." : "No notes yet.");
     return 0;
   }
   const periods = shown.map((n) => (n.start && n.end && n.start !== n.end ? `${n.start} to ${n.end}` : n.end || n.start || "-"));

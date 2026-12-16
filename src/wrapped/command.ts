@@ -1,4 +1,3 @@
-import { stat } from "node:fs/promises";
 import os from "node:os";
 import { safeText } from "../io.js";
 import path from "node:path";
@@ -8,11 +7,8 @@ import { ApiError } from "../api/client.js";
 import { credentialsForApi, fetchMe, MESSAGES, type AuthContext } from "../auth/commands.js";
 import type { Deps } from "../deps.js";
 import {
-  findRepos,
-  noFolderMessage,
+  discoverRepos,
   readCommits,
-  resolveArgFolder,
-  resolvePromptFolder,
   runGit,
   yearWindow,
   type Commit,
@@ -73,14 +69,6 @@ export function authorsToShow(authors: readonly AuthorCount[], preticked: Readon
 }
 
 export type Ask = (question: string) => Promise<string>;
-
-async function isDirectory(p: string): Promise<boolean> {
-  try {
-    return (await stat(p)).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 async function gitEmail(cwd: string, scope: "--global" | "--local"): Promise<string | null> {
   try {
@@ -165,41 +153,20 @@ export function homeFolder(deps: Deps): string {
 }
 
 /** Repositories from folder arguments (all of them), or picked interactively. Null after printing why. */
-async function chooseRepos(ask: Ask, io: Io, deps: Deps, folders: readonly string[]): Promise<RepoInfo[] | null> {
-  const home = homeFolder(deps);
+async function chooseRepos(ask: Ask, s: Session, folders: readonly string[]): Promise<RepoInfo[] | null> {
+  const { io, deps } = s.ctx;
+  const found = await discoverRepos(folders, homeFolder(deps), io, { ask, confirm: s.confirm, signal: s.signal });
+  if (!found) return null;
+  const { repos, roots, summary } = found;
   if (folders.length > 0) {
-    const byPath = new Map<string, RepoInfo>();
-    for (const folder of folders) {
-      const full = resolveArgFolder(folder, home);
-      if (!(await isDirectory(full))) {
-        io.err(`Not a folder: ${full}`);
-        return null;
-      }
-      for (const repo of await findRepos(full)) byPath.set(repo.path, repo);
-    }
-    if (byPath.size === 0) {
-      io.out("No git repositories found there (searched 3 levels down).");
-      return null;
-    }
-    io.out(`Found ${plural(byPath.size, "repository", "repositories")}.`);
-    return [...byPath.values()];
+    io.out(`${summary}.`);
+    return repos;
   }
 
-  let folder = "";
-  for (;;) {
-    folder = resolvePromptFolder(await ask(`Folder to scan [${home}]: `), home, home);
-    if (await isDirectory(folder)) break;
-    io.err(noFolderMessage(folder));
-  }
-  io.out("Looking for git repositories...");
-  const repos = await findRepos(folder);
-  if (repos.length === 0) {
-    io.out("No git repositories found there (searched 3 levels down).");
-    return null;
-  }
-  io.out(`Found ${plural(repos.length, "repository", "repositories")}:`);
+  const base = roots.length === 1 ? roots[0] : undefined;
+  io.out(base ? `${summary}:` : `${summary}.`);
   repos.forEach((r, i) => {
-    const label = path.relative(folder, r.path) || r.name;
+    const label = base ? path.relative(base, r.path) || r.name : r.path;
     io.out(`  ${String(i + 1).padStart(2)}. ${label}${r.shallow ? "  (shallow clone: history incomplete)" : ""}`);
   });
   const picks = await askUntil(
@@ -246,7 +213,7 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
   io.out(`Saltus Wrapped ${WRAPPED_YEAR}. Your git history is read on this computer; nothing is uploaded unless you say so.`);
   io.out("");
 
-  const repos = await chooseRepos(ask, io, s.ctx.deps, args.folders);
+  const repos = await chooseRepos(ask, s, args.folders);
   if (!repos) return 1;
 
   const scanned = (await scan(io, repos)).filter((c) => !isBot(c.authorName, c.authorEmail));

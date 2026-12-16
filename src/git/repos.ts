@@ -12,6 +12,7 @@ export interface RepoInfo {
 }
 
 const SKIPPED_DIRS = new Set(["node_modules"]);
+export const DEFAULT_REPO_SEARCH_DEPTH = 7;
 
 async function hasGitEntry(dir: string): Promise<boolean> {
   try {
@@ -27,15 +28,43 @@ async function hasGitEntry(dir: string): Promise<boolean> {
  * Finds git repositories under `folder`, looking at most `maxDepth` levels down.
  * Skips node_modules, hidden folders and symlinks, and does not look inside a repository once found.
  */
-export async function findRepos(folder: string, maxDepth = 3): Promise<RepoInfo[]> {
-  const root = path.resolve(folder);
-  const found: string[] = [];
+export async function findRepos(folder: string, maxDepth = DEFAULT_REPO_SEARCH_DEPTH): Promise<RepoInfo[]> {
+  return (await findReposInFolders([folder], maxDepth)).repos;
+}
 
-  async function walk(dir: string, depth: number): Promise<void> {
-    if (await hasGitEntry(dir)) {
+function pathKey(p: string): string {
+  return process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+/** Searches each selected root with its own depth budget, folding repositories across roots. */
+export async function findReposInFolders(
+  folders: readonly string[],
+  maxDepth = DEFAULT_REPO_SEARCH_DEPTH,
+  signal?: AbortSignal,
+): Promise<{ repos: RepoInfo[]; roots: string[] }> {
+  const roots = new Map<string, string>();
+  for (const folder of folders) {
+    signal?.throwIfAborted();
+    const full = path.resolve(folder);
+    const key = pathKey(await realOrSame(full));
+    if (!roots.has(key)) roots.set(key, full);
+  }
+
+  const visited = roots.size > 1 ? new Map<string, number>() : undefined;
+  const byRepo = new Map<string, RepoInfo>();
+
+  async function walk(dir: string, key: string, depth: number, found: string[]): Promise<void> {
+    signal?.throwIfAborted();
+    const remaining = maxDepth - depth;
+    // An explicitly selected descendant can reach farther than its ancestor could.
+    const previous = visited?.get(key);
+    if (previous !== undefined && previous >= remaining) return;
+    if (previous === undefined && await hasGitEntry(dir)) {
+      visited?.set(key, Infinity);
       found.push(dir);
       return;
     }
+    visited?.set(key, remaining);
     if (depth >= maxDepth) return;
     let entries;
     try {
@@ -46,24 +75,30 @@ export async function findRepos(folder: string, maxDepth = 3): Promise<RepoInfo[
     for (const entry of entries) {
       if (!entry.isDirectory()) continue; // also skips symlinks, so no loops
       if (entry.name.startsWith(".") || SKIPPED_DIRS.has(entry.name)) continue;
-      await walk(path.join(dir, entry.name), depth + 1);
+      await walk(path.join(dir, entry.name), path.join(key, pathKey(entry.name)), depth + 1, found);
     }
   }
-
-  await walk(root, 0);
-  found.sort((a, b) => a.localeCompare(b));
 
   // One entry per repository. A worktree (its .git is a file pointing into another repo's
   // .git/worktrees) shares that repo's commits, so it is folded into the main repository
   // instead of being listed, and counted, a second time.
-  const byRepo = new Map<string, RepoInfo>();
-  for (const repoPath of found) {
-    const info = await describe(repoPath);
-    if (!info) continue; // not a usable repository (for example, git refuses it): skip
-    // The main working folder, as found, wins over what a worktree of the same repository points to.
-    if (!byRepo.has(info.id) || info.isMain) byRepo.set(info.id, info.repo);
+  for (const [key, root] of roots) {
+    const found: string[] = [];
+    await walk(root, key, 0, found);
+    const byRoot = new Map<string, Described>();
+    for (const repoPath of found.sort((a, b) => a.localeCompare(b))) {
+      signal?.throwIfAborted();
+      const info = await describe(repoPath, signal);
+      if (!info) continue;
+      if (!byRoot.has(info.id) || info.isMain) byRoot.set(info.id, info);
+    }
+    // Preserve the order of folder arguments, sorting repositories within each folder.
+    for (const info of [...byRoot.values()].sort((a, b) => a.repo.path.localeCompare(b.repo.path))) {
+      if (!byRepo.has(info.id) || info.isMain) byRepo.set(info.id, info.repo);
+    }
   }
-  return [...byRepo.values()].sort((a, b) => a.path.localeCompare(b.path));
+  signal?.throwIfAborted();
+  return { repos: [...byRepo.values()], roots: [...roots.values()] };
 }
 
 interface Described {
@@ -92,12 +127,13 @@ async function isDir(p: string): Promise<boolean> {
 }
 
 /** Asks git what `repoPath` is. Null if git refuses it. */
-async function describe(repoPath: string): Promise<Described | null> {
+async function describe(repoPath: string, signal?: AbortSignal): Promise<Described | null> {
   let lines: string[];
   try {
-    const out = await runGit(repoPath, ["rev-parse", "--is-shallow-repository", "--git-dir", "--git-common-dir"], 10_000);
+    const out = await runGit(repoPath, ["rev-parse", "--is-shallow-repository", "--git-dir", "--git-common-dir"], 10_000, {}, signal);
     lines = out.split(/\r?\n/).map((l) => l.trim());
   } catch {
+    signal?.throwIfAborted();
     return null;
   }
   const [shallowLine, gitDirLine, commonDirLine] = lines;
@@ -108,13 +144,14 @@ async function describe(repoPath: string): Promise<Described | null> {
   const commonDir = await realOrSame(path.resolve(repoPath, commonDirLine));
   const own: RepoInfo = { path: repoPath, name: path.basename(repoPath), shallow };
 
-  if (gitDir === commonDir) return { id: commonDir, repo: own, isMain: true };
+  const id = pathKey(commonDir);
+  if (pathKey(gitDir) === id) return { id, repo: own, isMain: true };
 
   // A worktree. Its main working folder is the parent of the shared .git folder (none for a bare
   // repository: then the first worktree found stands for it).
   const mainPath = path.basename(commonDir) === ".git" ? path.dirname(commonDir) : null;
   if (mainPath && (await isDir(mainPath))) {
-    return { id: commonDir, repo: { path: mainPath, name: path.basename(mainPath), shallow }, isMain: false };
+    return { id, repo: { path: mainPath, name: path.basename(mainPath), shallow }, isMain: false };
   }
-  return { id: commonDir, repo: own, isMain: false };
+  return { id, repo: own, isMain: false };
 }

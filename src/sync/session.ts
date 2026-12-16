@@ -69,6 +69,11 @@ export async function requireKey(s: Session): Promise<string | null> {
     s.ctx.io.err(MESSAGES.notLoggedIn);
     return null;
   }
+  const stored = await s.states.read();
+  if (stored?.api_base_url === s.ctx.api.origin && stored.account_id && stored.account_id !== credentials.account_id) {
+    s.ctx.io.err("This CLI profile has work saved for a different Saltus account. Sign in to the original account.");
+    return null;
+  }
   return credentials.key;
 }
 

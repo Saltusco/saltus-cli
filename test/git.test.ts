@@ -91,10 +91,10 @@ beforeAll(() => {
   git(box.root, ["clone", "-q", repoA, path.join(box.root, "clones", "two")]);
   git(box.root, ["clone", "-q", "--depth", "1", fileUrl(repoA), path.join(box.root, "shallow clone")]);
 
-  // Repos the scanner must skip.
+  // Excluded folders and a nested repo for testing the depth limit.
   initRepo(path.join(box.root, "node_modules", "dep"));
   initRepo(path.join(box.root, ".hidden", "repo"));
-  initRepo(path.join(box.root, "deep", "a", "b", "too-deep"));
+  initRepo(path.join(box.root, "deep", "a", "b", "nested-repo"));
 }, 120_000);
 
 afterAll(() => box.cleanup());
@@ -104,17 +104,17 @@ function bySha(list: readonly Commit[], s: string | undefined): Commit | undefin
 }
 
 describe("findRepos", () => {
-  it("finds repos, skips node_modules, hidden and too-deep folders, flags shallow clones", async () => {
+  it("finds nested repos, skips node_modules and hidden folders, and flags shallow clones", async () => {
     const repos = await findRepos(box.root);
     const names = repos.map((r) => path.relative(box.root, r.path).replace(/\\/g, "/")).sort();
-    expect(names).toEqual(["clones/one", "clones/two", "main repo é", "shallow clone"]);
+    expect(names).toEqual(["clones/one", "clones/two", "deep/a/b/nested-repo", "main repo é", "shallow clone"]);
     expect(repos.find((r) => r.name === "shallow clone")?.shallow).toBe(true);
     expect(repos.find((r) => r.name === "main repo é")?.shallow).toBe(false);
   });
 
   it("finds a repo at depth 4 when allowed", async () => {
     const names = (await findRepos(box.root, 4)).map((r) => r.name);
-    expect(names).toContain("too-deep");
+    expect(names).toContain("nested-repo");
   });
 });
 

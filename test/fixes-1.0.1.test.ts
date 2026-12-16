@@ -179,6 +179,7 @@ describe("folder prompt: home default, ~, relative to the default", () => {
       [
         [/^Folder to scan/, "nope"],
         [/^Folder to scan/, "code"],
+        [/^Add another folder\?/, ""],
         [/^Which repositories/, ""],
         [/^Get your full card/, "n"],
       ],
@@ -196,6 +197,7 @@ describe("folder prompt: home default, ~, relative to the default", () => {
       ["wrapped", "--email", ME],
       [
         [/^Folder to scan/, typed],
+        [/^Add another folder\?/, ""],
         [/^Which repositories/, ""],
         [/^Get your full card/, "n"],
       ],
@@ -216,6 +218,7 @@ describe("folder prompt: home default, ~, relative to the default", () => {
     const r = await cli(["connect", "git"], [
       [/^Folder to scan/, "missing"],
       [/^Folder to scan/, ""],
+      [/^Add another folder\?/, ""],
     ]);
     // After the folder is accepted, the next question (a label) cancels the run.
     expect(r.code).toBe(130);

@@ -4,7 +4,8 @@ import { ACTIVATION_URL, APP_BASE_URL } from "../config.js";
 import type { Deps } from "../deps.js";
 import { safeText, type Io } from "../io.js";
 import { removeSchedule, targetFrom } from "../sync/schedule.js";
-import { maskKey, type CredentialStore, type Credentials } from "./store.js";
+import { loadSyncCredential, maskKey, type CredentialStore, type Credentials } from "./store.js";
+import { StateStore } from "../sync/state.js";
 
 export interface AuthContext {
   readonly io: Io;
@@ -157,6 +158,9 @@ export function login(ctx: AuthContext, args: readonly string[]): Promise<number
 
 export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal: AbortSignal): Promise<number> {
   const { io, api, deps, store } = ctx;
+  const syncKey = await loadSyncCredential(deps.configDir, api.origin);
+  const state = await new StateStore(deps.configDir).read();
+  const owner = state?.api_base_url === api.origin ? state.account_id : undefined;
 
   const existing = await credentialsForApi(ctx);
   if (existing && !options.force) {
@@ -222,7 +226,9 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
 
     let res;
     try {
-      res = await api.request("POST", PATHS.poll, { body: { device_code: deviceCode }, signal });
+      res = await api.request("POST", PATHS.poll, {
+        body: { device_code: deviceCode, ...(syncKey ? { resume_sync_key: syncKey.key } : {}) }, signal,
+      });
     } catch (error) {
       if (error instanceof ApiError && error.kind !== "redirect" && ++failures < MAX_POLL_FAILURES) continue;
       throw error;
@@ -262,11 +268,21 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
       io.err(MESSAGES.badResponse);
       return 1;
     }
+    const accountId = stringField(res.data, "account_id");
+    if ((owner && owner !== accountId) ||
+        (syncKey && (syncKey.account_id !== accountId || field(res.data, "sync_resumed") !== true))) {
+      // On a server that did not resume this device, revoke the newly minted interactive key.
+      if (field(res.data, "sync_resumed") !== true) await revokeQuietly(ctx, key, signal);
+      io.err("This CLI profile has work saved for a different Saltus account. Sign in to that account, or use a separate OS user for a different account.");
+      return 1;
+    }
     const credentials: Credentials = {
       key,
       key_prefix: stringField(res.data, "key_prefix") ?? "",
       api_base_url: api.origin,
       created_at: new Date().toISOString(),
+      ...(accountId ? { account_id: accountId } : {}),
+      ...(field(res.data, "background_sync_available") === true ? { background_sync_available: true } : {}),
     };
     const saved = await store.save(credentials);
     if (existing && existing.key !== key) await revokeQuietly(ctx, existing.key, signal);
@@ -330,6 +346,7 @@ export function logout(ctx: AuthContext): Promise<number> {
     }
 
     let problem: string | undefined;
+    const syncKey = await loadSyncCredential(ctx.deps.configDir, ctx.api.origin);
     if (saved.api_base_url !== ctx.api.origin) {
       problem = "This login belongs to a different Saltus API, so its key was not revoked on the server.";
     } else {
@@ -348,7 +365,12 @@ export function logout(ctx: AuthContext): Promise<number> {
     // Always remove local credentials, even if the server call failed.
     await ctx.store.clear();
     ctx.io.out(MESSAGES.loggedOut);
-    // A schedule would only fail every hour without a login: remove it too (nothing runs if none is installed).
+    if (syncKey) {
+      ctx.io.out("This computer is still connected for hourly sync. Disconnect it under Settings → Computers to stop device access.");
+      if (problem) ctx.io.err(`${problem} The interactive login was removed from this computer. ${SETTINGS_HINT}`);
+      return 0;
+    }
+    // Legacy schedules used the interactive key.
     const schedule = await removeSchedule(targetFrom(ctx.deps), true).catch(() => ({ removed: false, problem: undefined }));
     if (schedule.removed) ctx.io.out("Hourly sync removed.");
     if (schedule.problem) ctx.io.err(`Couldn't remove the hourly sync: ${schedule.problem}.`);
