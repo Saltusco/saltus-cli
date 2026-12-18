@@ -1,3 +1,6 @@
+import { browserLogin } from "./browser.js";
+import { Writable } from "node:stream";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { ApiError, detailText, numberField, stringField, field, type ApiClient } from "../api/client.js";
 import { ACTIVATION_URL, APP_BASE_URL } from "../config.js";
@@ -16,7 +19,7 @@ export interface AuthContext {
   readonly version: string;
 }
 
-const SETTINGS_HINT = `You can revoke this computer in Settings → Computers at ${APP_BASE_URL}.`;
+const SETTINGS_HINT = `Review your signed-in computers in Settings → Computers at ${APP_BASE_URL}.`;
 
 export const MESSAGES = {
   rateLimited: "Lots of people are signing in from your network. Please try again in a minute.",
@@ -88,6 +91,7 @@ interface Me {
   readonly username: string;
   readonly email: string;
   readonly plan: string;
+  readonly renew: boolean;
   readonly deviceName: string | undefined;
 }
 
@@ -112,6 +116,7 @@ export async function fetchMe(ctx: AuthContext, key: string, signal: AbortSignal
     me: {
       username,
       email: text(stringField(res.data, "email"), 254),
+      renew: field(res.data, "renew") === true,
       plan: text(stringField(res.data, "plan"), 40),
       deviceName: device === undefined ? undefined : text(device, 100) || undefined,
     },
@@ -122,6 +127,9 @@ export async function fetchMe(ctx: AuthContext, key: string, signal: AbortSignal
 
 export interface LoginOptions {
   readonly force: boolean;
+  readonly email?: boolean;
+  readonly signup?: boolean;
+  readonly provider?: "google" | "github" | undefined;
   readonly name: string | undefined;
 }
 
@@ -129,11 +137,12 @@ function parseLoginArgs(args: readonly string[]): LoginOptions | null {
   try {
     const { values } = parseArgs({
       args: [...args],
-      options: { force: { type: "boolean", default: false }, name: { type: "string" } },
+      options: { google: { type: "boolean" }, github: { type: "boolean" }, device: { type: "boolean" }, email: { type: "boolean", default: false }, signup: { type: "boolean", default: false }, force: { type: "boolean", default: false }, name: { type: "string" } },
       strict: true,
       allowPositionals: false,
     });
-    return { force: values.force, name: values.name };
+    if ([values.email, values.signup, values.github, values.google, values.device].filter(Boolean).length > 1) return null;
+    return { provider: values.google ? "google" : values.github ? "github" : undefined, force: values.force, name: values.name, email: values.email, signup: values.signup };
   } catch {
     return null;
   }
@@ -150,10 +159,77 @@ async function revokeQuietly(ctx: AuthContext, key: string, signal: AbortSignal)
 export function login(ctx: AuthContext, args: readonly string[]): Promise<number> {
   const options = parseLoginArgs(args);
   if (!options) {
-    ctx.io.err("Usage: saltus login [--force] [--name <computer name>]");
+    ctx.io.err("Usage: saltus login [--email | --google | --github | --signup | --device] [--force] [--name <computer name>]");
     return Promise.resolve(1);
   }
-  return withCancel(ctx, (signal) => loginFlow(ctx, options, signal));
+  return withCancel(ctx, async signal => {
+    if (!options.signup && !options.email && !options.provider && !args.includes("--device") && ctx.io.interactive) {
+      ctx.io.out("1. Sign in with email\n2. Sign in with Google\n3. Sign in with GitHub");
+      const choice = (await promptLogin(ctx, "Choose 1–3, or Enter to cancel: ", signal)).trim();
+      if (!["1", "2", "3"].includes(choice)) return 0;
+      return loginFlow(ctx, { ...options, email: choice === "1", provider: choice === "2" ? "google" : choice === "3" ? "github" : undefined }, signal);
+    }
+    return loginFlow(ctx, options, signal);
+  });
+}
+
+async function register(ctx: AuthContext, signal: AbortSignal): Promise<string | undefined> {
+  const { api, io } = ctx;
+  if (!io.interactive || (ctx.nonDefaultApi && !ctx.deps.testApiBaseUrl)) {
+    io.err("Create your account in an interactive terminal using the default Saltus API.");
+    return;
+  }
+  io.out("Create a free Saltus account and sign in on this computer.");
+  const email = (await promptLogin(ctx, "Email: ", signal)).trim().toLowerCase();
+  if (!email) return;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { io.err("Enter a valid email address."); return; }
+  const fullname = (await promptLogin(ctx, "Full name: ", signal)).trim();
+  const username = (await promptLogin(ctx, "Username (3–50 letters, numbers or underscores): ", signal)).trim();
+  if (!fullname || !/^[a-zA-Z0-9_]{3,50}$/.test(username)) {
+    io.err("Enter your name and a valid username.");
+    return;
+  }
+  const password = await promptLogin(ctx, "Password (at least 8 characters, hidden): ", signal, true);
+  if ([...password].length < 8 || Buffer.byteLength(password) > 72) {
+    io.err("Use a password of at least 8 characters and at most 72 bytes.");
+    return;
+  }
+  const ok = await promptLogin(ctx, "Terms https://saltusco.com/terms · Privacy https://saltusco.com/privacy\nCreate account and sign in here? (y/N) ", signal);
+  if (!/^y(es)?$/i.test(ok.trim())) return;
+  const created = await api.request("POST", "/api/v1/signup", {body:{email, fullname, username, password}, signal});
+  if (created.status !== 200 && created.status !== 201) {
+    io.err(created.status === 429 ? MESSAGES.rateLimited : created.status === 404 || created.status >= 500 || !created.status ? "Signup is unavailable right now." :
+      /username/i.test(detailText(created.data) ?? "") ? "Choose another username." :
+      created.status === 422 ? "Check your email, username and password." : "Couldn't create the account. Check your details or sign in.");
+    return;
+  }
+  const otp = (await promptLogin(ctx, "Verification code from your email: ", signal, true)).trim();
+  if (!otp) return;
+  const verified = await api.request("POST", "/api/v1/signup-confirm", {body:{email, otp}, signal});
+  const token = stringField(verified.data, "access_token");
+  if (verified.status !== 200 || !token) {
+    io.err(verified.status === 429 ? MESSAGES.rateLimited : "Couldn't verify signup. Check your code or retry signup. If already verified, sign in with email.");
+    return;
+  }
+  return token;
+}
+
+async function promptLogin(ctx: AuthContext, question: string, signal: AbortSignal, hidden = false): Promise<string> {
+  if (ctx.deps.ask) return ctx.deps.ask(question, signal);
+  if (!ctx.io.interactive) throw new Error("Email sign-in requires a terminal.");
+  if (hidden && !process.stdin.isTTY) throw new Error("Use an interactive terminal for private input.");
+  if (hidden) process.stdout.write(question);
+  const output = hidden ? new Writable({ write(_chunk, _encoding, done) { done(); } }) : process.stdout;
+  const rl = createInterface({ input: process.stdin, output, terminal: true, historySize: 0 });
+  const stop = new AbortController();
+  rl.once("SIGINT", () => stop.abort());
+  rl.once("close", () => stop.abort());
+  try {
+    return await rl.question(hidden ? "" : question, { signal: AbortSignal.any([signal, stop.signal]) });
+  } finally {
+    rl.close();
+    if (hidden) process.stdout.write("\n");
+  }
 }
 
 export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal: AbortSignal): Promise<number> {
@@ -179,9 +255,19 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
     }
   }
 
+  const signupToken = options.signup ? await register(ctx, signal) : undefined;
+  if (options.signup && !signupToken) return 1;
   const deviceName = (options.name ?? deps.hostname()).trim().slice(0, 100) || "Unnamed computer";
-  const start = await api.request("POST", PATHS.start, {
-    body: { device_name: deviceName, client_version: ctx.version.slice(0, 40) },
+  let email: string | undefined;
+  if (options.email) {
+    email = (await promptLogin(ctx, "Account email: ", signal)).trim();
+    if (!email) return 0;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { io.err("Enter a valid email address."); return 1; }
+  }
+  const browser = options.provider ? await browserLogin(ctx, options.provider, signal) : undefined;
+  if (options.provider && !browser) return 1;
+  const start = browser ? { status: 200, data: { device_code: browser.ticket } } : await api.request("POST", email ? "/api/v1/cli/email/start" : PATHS.start, {
+    body: { device_name: deviceName, client_version: ctx.version.slice(0, 40), email },
     signal,
   });
   if (start.status === 429) {
@@ -194,31 +280,53 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
   }
   const deviceCode = stringField(start.data, "device_code");
   const userCode = stringField(start.data, "user_code");
-  if (!deviceCode || !userCode || !USER_CODE.test(userCode)) {
+  if (!deviceCode || (!browser && !email && (!userCode || !USER_CODE.test(userCode)))) {
     io.err(MESSAGES.badResponse);
     return 1;
   }
   const interval = Math.min(Math.max(numberField(start.data, "interval") ?? 5, 1), 60);
   const expiresIn = Math.min(Math.max(numberField(start.data, "expires_in") ?? 600, 30), 1800);
 
-  // SECURITY: the URL is fixed and built locally; verification_url from the server is ignored.
-  // The code is never put in the URL: you type it on the page.
-  const url = ACTIVATION_URL;
-  io.out("To log in, open this page and enter the code below:");
-  io.out("");
-  io.out(`  ${url}`);
-  io.out("");
-  io.out(`    Your code: ${userCode}`);
-  io.out("");
-  const opened = await deps.openUrl(url);
-  io.out(opened ? "Opened your browser. If it did not open, use the link above." : "Open the link above in your browser.");
-  io.out("Waiting for approval... (press Ctrl+C to cancel)");
+  if (email) {
+    io.out("If the email belongs to a verified account, a six-digit code is on its way.");
+    const otp = (await promptLogin(ctx, "Sign-in code: ", signal)).trim();
+    if (!otp) return 0;
+    const result = await api.request("POST", "/api/v1/cli/email/confirm", {
+      body: { device_code: deviceCode, otp }, signal,
+    });
+    if (result.status !== 200) {
+      io.err(result.status === 429 ? MESSAGES.rateLimited : "Invalid or expired code. Request a new code.");
+      return 1;
+    }
+  } else if (signupToken) {
+    const approval = await api.request("POST", "/api/v1/cli/device/approve", {
+      key: signupToken, body: {user_code: userCode}, signal,
+    });
+    if (approval.status !== 200 || field(approval.data, "status") !== "approved") {
+      io.err("Your account is verified. Run saltus login --email to finish signing in.");
+      return 1;
+    }
+  } else if (!browser) {
+    // SECURITY: the URL is fixed and built locally; verification_url from the server is ignored.
+    // The code is never put in the URL: you type it on the page.
+    const url = ACTIVATION_URL;
+    io.out("To log in, open this page and enter the code below:");
+    io.out("");
+    io.out(`  ${url}`);
+    io.out("");
+    io.out(`    Your code: ${userCode}`);
+    io.out("");
+    const opened = await deps.openUrl(url);
+    io.out(opened ? "Opened your browser. If it did not open, use the link above." : "Open the link above in your browser.");
+    io.out("Waiting for approval... (press Ctrl+C to cancel)");
 
-  let waitMs = interval * 1000;
+  }
+  let waitMs = browser || email || signupToken ? 0 : interval * 1000;
   const deadline = deps.now() + expiresIn * 1000;
   let failures = 0;
   for (;;) {
     await deps.sleep(waitMs, signal);
+    if (!waitMs) waitMs = interval * 1000;
     if (deps.now() >= deadline) {
       io.err(MESSAGES.expired);
       return 1;
@@ -226,8 +334,8 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
 
     let res;
     try {
-      res = await api.request("POST", PATHS.poll, {
-        body: { device_code: deviceCode, ...(syncKey ? { resume_sync_key: syncKey.key } : {}) }, signal,
+      res = await api.request("POST", browser ? "/api/v1/cli/browser/redeem" : PATHS.poll, {
+        body: { device_code: deviceCode, ...(browser ? {verifier: browser.verifier, device_name: deviceName} : {}), ...(syncKey ? { resume_sync_key: syncKey.key } : {}) }, signal,
       });
     } catch (error) {
       if (error instanceof ApiError && error.kind !== "redirect" && ++failures < MAX_POLL_FAILURES) continue;
@@ -348,17 +456,17 @@ export function logout(ctx: AuthContext): Promise<number> {
     let problem: string | undefined;
     const syncKey = await loadSyncCredential(ctx.deps.configDir, ctx.api.origin);
     if (saved.api_base_url !== ctx.api.origin) {
-      problem = "This login belongs to a different Saltus API, so its key was not revoked on the server.";
+      problem = "Cannot confirm sign-out on the original Saltus server.";
     } else {
       try {
         const res = await ctx.api.request("POST", PATHS.logout, { key: saved.key, signal });
         // 401: the key is already invalid, which is what we want.
         if (!(res.status >= 200 && res.status < 300) && res.status !== 401) {
-          problem = `Saltus could not revoke the key (HTTP ${res.status}).`;
+          problem = `Saltus could not confirm sign-out (HTTP ${res.status}).`;
         }
       } catch (error) {
         if (!(error instanceof ApiError)) throw error;
-        problem = "Could not reach Saltus to revoke the key.";
+        problem = "Could not reach Saltus to confirm sign-out.";
       }
     }
 
@@ -366,15 +474,13 @@ export function logout(ctx: AuthContext): Promise<number> {
     await ctx.store.clear();
     ctx.io.out(MESSAGES.loggedOut);
     if (syncKey) {
-      ctx.io.out("This computer is still connected for hourly sync. Disconnect it under Settings → Computers to stop device access.");
-      if (problem) ctx.io.err(`${problem} The interactive login was removed from this computer. ${SETTINGS_HINT}`);
+      if (problem) ctx.io.err(`${problem} You are signed out here. ${SETTINGS_HINT}`);
       return 0;
     }
     // Legacy schedules used the interactive key.
     const schedule = await removeSchedule(targetFrom(ctx.deps), true).catch(() => ({ removed: false, problem: undefined }));
-    if (schedule.removed) ctx.io.out("Hourly sync removed.");
     if (schedule.problem) ctx.io.err(`Couldn't remove the hourly sync: ${schedule.problem}.`);
-    if (problem) ctx.io.err(`${problem} It was removed from this computer. ${SETTINGS_HINT}`);
+    if (problem) ctx.io.err(`${problem} You are signed out here. ${SETTINGS_HINT}`);
     return 0;
   });
 }

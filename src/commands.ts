@@ -15,16 +15,31 @@ export const COMMANDS: readonly CommandInfo[] = [
     example: "saltus help wrapped",
   },
   {
+    name: "pro", summary: "Compare Pro plans and benefits", usage: ["saltus pro"], example: "saltus pro",
+  },
+  {
     name: "login",
     summary: "Log in to your Saltus account from this computer",
-    usage: ["saltus login [--force] [--name <computer name>]"],
+    usage: ["saltus login [--email | --google | --github | --signup | --device] [--force] [--name <computer name>]"],
     example: 'saltus login --name "Work laptop"',
   },
   {
     name: "logout",
-    summary: "Log out: revoke this computer's key and remove it locally",
+    summary: "Sign out of Saltus.",
     usage: ["saltus logout"],
     example: "saltus logout",
+  },
+  {
+    name: "disconnect",
+    summary: "Disconnect this computer and stop future uploads.",
+    usage: ["saltus disconnect"],
+    example: "saltus disconnect",
+  },
+  {
+    name: "projects",
+    summary: "Manage shared projects, reports and journal entries",
+    usage: ["saltus projects"],
+    example: "saltus projects",
   },
   {
     name: "whoami",
@@ -43,7 +58,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "connect git",
-    summary: "Connect local git repositories: pick repos and emails, import the last 60 days",
+    summary: "Connect local Git repositories and choose how much history to import (up to 365 days)",
     usage: ["saltus connect git [folders...]"],
     example: "saltus connect git ~/code",
   },
@@ -107,9 +122,15 @@ export const COMMANDS: readonly CommandInfo[] = [
     example: 'saltus journal "Shipped the new parser" --tag release',
   },
   {
+    name: "request",
+    summary: "Generate a note for a date range in this terminal",
+    usage: ["saltus request"],
+    example: "saltus request",
+  },
+  {
     name: "notes",
-    summary: "Show your latest notes, newest first, each with its link",
-    usage: ["saltus notes [--limit N]   (default 10, at most 50)", "saltus notes --kind weekly|monthly|quarterly|annual|on_demand"],
+    summary: "List notes or browse all notes in the terminal",
+    usage: ["saltus notes --browse", "saltus notes [--limit N]   (default 10, at most 50)", "saltus notes --kind weekly|monthly|quarterly|annual|on_demand"],
     example: "saltus notes --limit 5",
   },
   {

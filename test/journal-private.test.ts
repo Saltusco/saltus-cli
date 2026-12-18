@@ -99,7 +99,7 @@ describe("journal in a private repo", () => {
 
   it("an offline entry from a private repo is queued without the branch", async () => {
     await connectRepo(true);
-    await new CredentialStore(configDir).clear();
+    api.routes.set("POST " + JOURNAL, {status:503,body:{}});
     await cli(["journal", "Offline in a private repo"]);
     const queued = state().journal_queue;
     expect(queued).toHaveLength(1);
@@ -109,10 +109,12 @@ describe("journal in a private repo", () => {
 
   it("an entry queued before the repo was made private is sent without its branch", async () => {
     await connectRepo(false);
-    await new CredentialStore(configDir).clear();
+    api.routes.set("POST " + JOURNAL, {status:503,body:{}});
     await cli(["journal", "Queued while public"]);
     expect(state().journal_queue[0]?.branch).toBe(BRANCH); // public then: the branch was kept
 
+    api.requests.length = 0;
+    api.routes.set("POST " + JOURNAL, {status:201,body:{}});
     // The repo is made private on saltusco.com; the next sync follows that, then sends the queue.
     api.routes.set(`GET ${REPOS}`, { status: 200, body: { repos: [{ repo_key: REPO_KEY, label: "private-app", private: true }] } });
     api.routes.set(`POST /api/v1/cli/commits`, { status: 200, body: { accepted: [], rejected: [] } });

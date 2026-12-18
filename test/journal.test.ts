@@ -148,12 +148,11 @@ describe("journal", () => {
     expect(state().journal_queue).toEqual([]);
   });
 
-  it("not logged in: saved locally and kept", async () => {
+  it("not logged in: no entry saved", async () => {
     await new CredentialStore(configDir).clear();
     const r = await cli(["journal", "Offline thought"]);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("after you log in");
-    expect(state().journal_queue).toHaveLength(1);
+    expect(r.code).toBe(1);
+    expect(await new StateStore(configDir).read()).toBeNull();
     expect(api.requests).toHaveLength(0);
   });
 
@@ -217,7 +216,7 @@ describe("journal", () => {
   });
 
   it("edits and removes a queued entry locally", async () => {
-    await new CredentialStore(configDir).clear();
+    proxy.offline = true;
     await cli(["journal", "first draft"]);
     const id = `local-${state().journal_queue[0]?.client_id.slice(0, 8) ?? ""}`;
     await cli(["journal", "edit", id, "second draft"]);

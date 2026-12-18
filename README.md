@@ -1,6 +1,6 @@
 # Saltus CLI
 
-The Saltus CLI is a terminal front end to [Saltus](https://saltusco.com). It reads your own commits from local git repositories you choose and sends their metadata to Saltus, where you get your Wrapped card, journal entries, stats, summaries and exports.
+Use [Saltus](https://saltusco.com) to turn local Git history into a yearly Wrapped card or keep a work journal from your terminal. You decide which repositories to include and whether to enable ongoing sync.
 
 It never uploads your code, file names or folder paths, and it has no telemetry. See [What the CLI sends](#what-the-cli-sends-and-what-it-never-sends).
 
@@ -13,27 +13,64 @@ npm install -g @saltusco/cli
 saltus --version
 ```
 
-Run `saltus` on its own for a menu tailored to your login and connected repos. Notes filters search your latest 50 notes. Requests, projects and the full dashboard open in your browser. Use `saltus help` for all commands, or `saltus help <command>` for help on one command. `saltus update` checks npm for a newer version and prints the command to update; it never installs anything itself.
+## Quick start
+
+Run `saltus` for the interactive menu, or start in a Git checkout with one of these workflows.
+
+### Preview your year
+
+```sh
+saltus wrapped .
+```
+
+Check the author addresses, review the local totals, then choose whether to publish. The CLI checks author addresses against your signed-in account before uploading. Your public totals may be lower if you selected other authors. This checks email matches only. Git author fields can be edited.
+
+### Keep a work journal
+
+```sh
+saltus login --email
+saltus connect git .
+saltus journal "Walked the support team through the new search filters"
+saltus preview
+saltus sync
+saltus notes --browse
+```
+
+Review the history range before confirming the initial import. The preview command shows pending changes for the next sync. Use `saltus request` in an interactive terminal to generate a note for a date range.
+
+### Troubleshooting
+
+- **Missing commits** — Run `git log -5 --format="%ae"` in the checkout and check the addresses against `saltus status`. Verify work addresses or connect GitHub for noreply addresses.
+- **Browser on another device** — Use `saltus login --device` and enter the activation code on the Saltus page.
+- **Unsent changes** — Check `saltus status` for paused sync or a missing schedule. Run `saltus sync` when connected.
+- **Command help** — Run `saltus help <command>`. To check for a newer version, run `saltus update`.
 
 ## Commands
 
 | Command | Description |
 | --- | --- |
 | `saltus help [command]` | Show help for the CLI or a single command |
+| `saltus login --email\|--google\|--github` | Choose a sign-in method directly |
+| `saltus projects` | Create projects, choose sources and manage reporting |
+| `saltus pro` | Compare plans and open pricing or billing |
+| `saltus disconnect` | Disconnect this computer and stop uploads |
+| `saltus notes --browse` | Browse all notes or filter by reporting period |
 | `saltus login [--force] [--name <name>]` | Log in to your Saltus account from this computer |
-| `saltus logout` | Revoke this computer's key and remove it locally |
+| `saltus login --signup` | Create a free account and verify your email in the terminal |
+| `saltus request` | Generate a note in the terminal for a date range |
+| `saltus logout` | Sign out of Saltus. |
 | `saltus whoami` | Show which account you are signed in as |
-| `saltus status` | Show login, API and sync status |
+| `saltus status` | Show account, repositories and sync status |
 | `saltus wrapped [folders...]` | Your 2026 in commits from local git, then (if you choose) your shareable Wrapped card |
 | `saltus wrapped --delete` | Delete your 2026 Wrapped card |
-| `saltus connect git [folders...]` | Connect repositories: pick repos and emails, import the last 60 days |
+| `saltus connect git [folders...]` | Connect repositories: pick repos and emails, choose today, 30, 90 or 365 days of history |
 | `saltus repos list\|add\|rename\|remove` | List, rename or remove connected repositories (`remove` also deletes their synced commits) |
 | `saltus preview` | Show exactly what the next sync would send, without sending it |
 | `saltus sync [--quiet]` | Send new commits (and journal entries written offline) to Saltus |
 | `saltus sync --schedule on\|off` | Sync every hour in the background (Task Scheduler, launchd, systemd or cron) |
 | `saltus pause` / `resume` | Pause or resume syncing |
 | `saltus private on\|off <repo>` | Private mode for a repository: only times and counts are sent, never commit messages |
-| `saltus journal "text"` / `list\|edit\|rm` | Write and manage journal entries (works offline) |
+| `saltus journal "text"` / `list\|edit\|rm` | Write and manage journal entries while signed in, including offline |
 | `saltus notes [--limit N]` | Your latest notes (default 10, at most 50), newest first, each with its link |
 | `saltus stats [--week\|--month\|--from D --to D]` | Commits, pull requests, active repos and streak (default: the last 7 days) |
 | `saltus tools` | Show your connected sources: GitHub, the CLI and the computers signed in |
@@ -45,12 +82,11 @@ Run `saltus` on its own for a menu tailored to your login and connected repos. N
 
 ## Logging in
 
-`saltus login` uses a device login, so you never type your password into the terminal:
+Choose email, Google or GitHub with `saltus login`. Email sign-in uses a six-digit code. Google and GitHub open the chosen provider in your browser and return to the waiting terminal on the same computer. Use `saltus login --device` for manual computer activation.
 
-1. The CLI asks Saltus for a one-time code and shows it, for example `WDJB-MJHT`.
-2. It opens `https://product.saltusco.com/cli/activate` in your browser (or prints the link if it cannot). The CLI always builds this link itself, and the code is never part of it.
-3. You sign in on the website, type the code shown in your terminal, and approve this computer.
-4. The CLI receives a key for this computer and saves it. It shows only the start of the key, never the whole thing.
+`saltus pro` lists benefits and prices, then offers to open pricing for guests or Billing for signed-in users. In the repository menu, Connect GitHub opens Integrations and Connect Local Git stays in your terminal.
+
+After publishing Wrapped you can choose to track the selected repositories. This imports up to 365 days of verified activity and requests ongoing background sync. Declining leaves your card available.
 
 Use `--name "Work laptop"` to choose how this computer appears in Saltus (default: its hostname), and `--force` to log in again.
 
@@ -62,14 +98,14 @@ Use `--name "Work laptop"` to choose how this computer appears in Saltus (defaul
 | macOS | `~/Library/Application Support/saltus` | file `0600`, folder `0700` |
 | Linux | `$XDG_CONFIG_HOME/saltus` or `~/.config/saltus` | file `0600`, folder `0700` |
 
-**Logging out:** `saltus logout` revokes the interactive key and removes it from this computer even when offline. If you approved separate background sync, uploads keep running for that account. Revoke the computer in **Settings → Computers** to stop both forms of access. If you sign back in, approve the same Saltus account to keep the existing setup.
+**Signing out** — `saltus logout` ends your interactive session. Separately approved background sync continues. Use `saltus disconnect` to stop future uploads.
 
 `saltus whoami` shows the account you are logged in as. `saltus status` shows whether you are logged in, your repos and sync state, and (when logged in) your totals on Saltus. Logged out, it works without contacting the server.
 
 ## Commit sync
 
 ```sh
-saltus connect git ~/code     # pick repos, label them, pick and verify your emails, import 60 days, sync hourly
+saltus connect git ~/code     # choose repos and history, verify emails and set up sync
 saltus preview                # exactly what the next sync would send; sends nothing
 saltus sync                   # send new commits now
 saltus private on <repo>      # never send that repo's commit messages (and clear stored ones)
@@ -79,11 +115,11 @@ saltus status                 # account, repos, last sync, unsent commits, CLI v
 
 - **Repos** are identified to Saltus by a random 22-character key generated on your computer, the label you choose (default: the folder name) and the host family (github, gitlab, bitbucket, azure, other or none), worked out locally from the remote. The remote URL and folder path never leave your computer.
 - **saltusco.com is in charge:** every sync, `saltus repos list` and `saltus status` ask Saltus for your repos first. A label or private mode changed on the website is used here; a repo removed on the website stops syncing here and is mentioned once ("… was removed on saltusco.com, so it's no longer synced"). The CLI never registers a removed repo again on its own: run `saltus connect git` to add it back.
-- **Labels:** when connecting, a label of just `y`, `yes`, `n` or `no` is checked with you first (it was probably meant as an answer). On the "Upload them?" screen you can type a repo's number to rename it before uploading.
+- **Repository labels** default to the folder name. Choose a different label if the name is unavailable. You can rename a connected repo with `saltus repos rename`.
 - **Emails:** only commits by emails you pick *and* have verified with Saltus are sent. Unverified emails get a one-time code by email; commits from an email you don't verify are never sent.
-- **Which commits:** non-merge commits on local and remote-tracking branches, authored on or after the day 60 days before you connected the repo. Each commit is sent once: the CLI remembers which SHAs Saltus has (it never decides by date), and a commit found in two clones is sent once.
+- **Which commits:** non-merge commits on local and remote-tracking branches, authored on or after the first day of the import period you chose. Each commit is sent once: the CLI remembers which SHAs Saltus has (it never decides by date), and a commit found in two clones is sent once.
 - **Fetching:** `connect git` runs `git fetch --quiet` first (30 s timeout, no password prompts; any failure is ignored). The fetch only uses https and ssh remotes, runs no hooks, submodules or maintenance, and is skipped when the repository's own `.git/config` sets something that could make git start a program (such as `core.sshCommand`, a credential helper, `url.*.insteadOf` or `remote.*.uploadpack`). Your global git settings are used as usual.
-- **Hourly sync:** `connect git` turns it on by default (`saltus sync --schedule on` does the same; `--schedule off` turns it off). It installs an hourly `saltus sync --quiet` for your user only, no admin rights:
+- **Hourly sync** runs `saltus sync --quiet` under your own user account. The scheduler depends on your operating system.
   - **Windows:** a Task Scheduler task "Saltus sync". It starts `wscript.exe` with a small launcher (`saltus-sync.js` in the config folder) that runs node with its window hidden, so no console window flashes every hour.
   - **macOS:** a LaunchAgent `~/Library/LaunchAgents/com.saltusco.sync.plist` (every 3600 s), loaded for your user.
   - **Linux:** a systemd user timer `saltus-sync.timer`, or, without a systemd user session, one crontab line ending in `# saltus-sync` (no other line is touched).
@@ -104,7 +140,7 @@ saltus journal edit 42 "New text"
 saltus journal rm 42
 ```
 
-Run inside a connected repository, an entry also records that repo, its current branch and the last commit SHA. In a repository in private mode the branch name is never sent. Entries are saved on your computer first, so they work offline: they're sent on the next sync.
+Run inside a connected repository, an entry also records that repo, its current branch and the last commit SHA. In a repository in private mode the branch name is never sent. Private entries sync to your journal and are excluded from generated notes. While signed in, entries are saved on your computer first, so they work offline and they're sent on the next sync.
 
 ## Saltus Wrapped
 
@@ -112,17 +148,17 @@ Run inside a connected repository, an entry also records that repo, its current 
 
 ```sh
 saltus wrapped                 # pick a folder and repositories interactively
-saltus wrapped ~/code ~/work   # scan these folders (every repository found, 3 levels down)
+saltus wrapped ~/code ~/work   # scan both folders for repositories
 ```
 
-1. **Scan.** The folder prompt starts at your home folder; you can type a path relative to it, an absolute path, or `~/…`. It reads commit metadata from local and remote-tracking branches with read-only git commands. Merge commits are skipped, and the same commit in two clones is counted once. A git worktree is counted as part of its main repository, not as a repository of its own (the same applies to `connect git`). Dates use each commit's author time in the author's own timezone.
+1. **Scan.** Use an absolute path or a path relative to your current directory. It reads commit metadata from local and remote-tracking branches with read-only git commands. Merge commits are skipped, and the same commit in two clones is counted once. A git worktree is counted as part of its main repository, not as a repository of its own (the same applies to `connect git`). Dates use each commit's author time in the author's own timezone.
 2. **Which commits are yours?** It lists the commit authors (bots such as dependabot, renovate and github-actions are hidden) with the emails it thinks are yours already ticked: your `git config user.email` (global and per repository) and, if you're logged in, your Saltus account email. Type numbers to tick or untick, then press Enter.
 3. **Teaser.** Your commits, longest streak, busiest hour, biggest day and top language, computed offline.
 4. **Your card (optional).** Say yes to "Get your full card?" and the CLI logs you in if needed, warns you if you already have a 2026 Wrapped (uploading replaces it), shows exactly what will be uploaded and asks again. After the upload it prints your persona and your share link (`https://product.saltusco.com/wrapped/…`), and offers to open it. If the upload replaced an earlier card, the link is opened with `?v=…` added, so your browser shows the new card rather than a cached copy.
 
 **What is uploaded:** commits per day and per hour of the week, the number of repositories, lines added and removed (lock files, minified files and `node_modules/`, `dist/`, `build/`, `out/`, `vendor/`, `.next/`, `coverage/` don't count), how many changed files were in each language (from a fixed list; Markdown, JSON, YAML and TOML aren't counted) and up to three words from your commit subjects, only from a fixed list of neutral developer words, such as "fix" or "login".
 
-**Never uploaded:** your code, repository names, file names, commit messages or emails.
+**Excluded from the Wrapped payload:** your code, repository names, file names, commit messages or emails.
 
 Without a terminal (for example in a script), pass the folders and your email, and `--yes` to upload without questions:
 
@@ -130,7 +166,7 @@ Without a terminal (for example in a script), pass the folders and your email, a
 saltus wrapped ~/code --email you@example.com --email you@work.example --yes
 ```
 
-Without `--yes` it shows the teaser and uploads nothing. `--yes` never opens a browser.
+In noninteractive mode, omitting `--yes` shows the teaser and uploads nothing. With `--yes`, sign in first and use only verified email addresses. `--yes` never opens a browser.
 
 To delete your card (the share link stops working):
 
@@ -140,9 +176,9 @@ saltus wrapped --delete        # asks first; add --yes to skip the question
 
 ## What the CLI sends, and what it never sends
 
-**Login:** the computer name (your hostname unless you pass `--name`) and the CLI version. Every request also sends the CLI version in its User-Agent.
+**Login:** your chosen sign-in details and the computer name (your hostname unless you pass `--name`) and the CLI version. Every request also sends the CLI version in its User-Agent.
 
-**Wrapped:** only your Wrapped totals, when you confirm the upload (see [Saltus Wrapped](#saltus-wrapped)).
+**Wrapped:** activity totals, language counts and up to three allowlisted words, when you confirm the upload (see [Saltus Wrapped](#saltus-wrapped)).
 
 **Commit sync, per commit:** its SHA, author time with timezone offset, your (verified) author email, how many files and lines changed, file-extension counts (for example `.ts: 3`), co-author emails from `Co-authored-by:` lines and, unless the repo is in private mode, its full message, subject and body (up to 2,000 characters). Commit messages are used to write your notes.
 
@@ -173,7 +209,7 @@ saltus wrapped --delete   # your Wrapped card, if you made one
 Then sign this computer out and uninstall:
 
 ```sh
-saltus logout                    # revokes this computer's key, deletes it here and removes the hourly sync
+saltus logout                    # Sign out of Saltus.
 npm uninstall -g @saltusco/cli
 ```
 

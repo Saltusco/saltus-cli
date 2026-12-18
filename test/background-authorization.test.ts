@@ -38,13 +38,17 @@ it("keeps only scoped sync permission at logout and uses it to send queued work"
     });
     expect(await run(["sync", "--schedule", "on"], io, deps)).toBe(0);
     expect((await loadSyncCredential(configDir, api.url))?.account_id).toBe(account);
+    api.routes.set("POST " + prefix + "/journal", {status:503,body:{}});
+    await run(["journal", "Work recorded while offline"], io, deps);
+    api.requests.length = 0;
+    api.routes.set("POST " + prefix + "/journal", {status:201,body:{}});
     expect(await run(["logout"], io, deps)).toBe(0);
     expect(await store.load()).toBeNull();
     expect(await readSchedule(configDir)).not.toBeNull();
-    expect(output.join(" ")).toContain("still connected for hourly sync");
+    expect(output.join(" ")).toContain("Logged out.");
     expect(await run(["whoami"], io, deps)).toBe(1);
 
-    expect(await run(["journal", "Work recorded while signed out"], io, deps)).toBe(0);
+    expect(await run(["journal", "Work recorded while signed out"], io, deps)).toBe(1);
     expect((await state.read())?.journal_queue).toHaveLength(1);
     expect(api.requests.some((r) => r.path === `${prefix}/journal`)).toBe(false);
     expect(await run(["sync", "--quiet"], io, deps)).toBe(0);

@@ -204,7 +204,7 @@ it.each([["connect", "git"], ["repos", "add"]])("%s %s passes both discovered re
   await loginFixture();
   const result = await cli(args, [
     [first, work], [add, "y"], [another, personal], [add, "n"], [picker, "2"],
-    [/^Label for .*beta/, ""], [/untick/, ""], [/^Upload them/, "n"],
+    [/Choose 1/, ""], [/untick/, ""], [/^Upload them/, "n"],
   ]);
   expect(result.code).toBe(0);
   expect(result.out).toContain("Found 2 repositories across 2 folders.");

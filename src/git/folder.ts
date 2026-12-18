@@ -68,7 +68,10 @@ async function promptFolders(home: string, io: Io, prompts: FolderPrompts): Prom
     for (;;) {
       prompts.signal.throwIfAborted();
       const answer = await prompts.ask(question);
-      const folder = resolvePromptFolder(answer, home, home);
+      const typed = answer.trim();
+      const here = path.resolve(typed);
+      const folder = typed && !path.isAbsolute(typed) && !typed.startsWith("~") && await isDirectory(here)
+        ? here : resolvePromptFolder(answer, home, home);
       if ((folders.length === 0 || answer.trim() !== "") && await isDirectory(folder)) {
         folders.push(folder);
         break;

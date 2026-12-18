@@ -18,8 +18,9 @@ import {
 } from "./sync/commands.js";
 import { previewCommand, syncCommand } from "./sync/engine.js";
 import { journalCommand } from "./sync/journal.js";
-import { withSession } from "./sync/session.js";
-import { runMenu } from "./menu.js";
+import { requireKey, withSession } from "./sync/session.js";
+import { projectsCommand, disconnect, requestNote } from "./projects.js";
+import { openPro, runMenu } from "./menu.js";
 import { notifyAboutUpdate, updateCommand } from "./update.js";
 import { getVersion } from "./version.js";
 import { notesCommand, statsCommand, toolsCommand } from "./info.js";
@@ -90,14 +91,14 @@ function apiBaseFor(deps: Deps): ApiBase {
 
 /**
  * `saltus login`. After a new login (not "Already logged in"), offers to turn hourly sync back on,
- * since logout removed it. The offer never changes the login's exit code.
+ * for legacy servers that remove the schedule on logout.
  */
 async function loginCommand(ctx: AuthContext, args: readonly string[]): Promise<number> {
   const before = (await credentialsForApi(ctx))?.key;
   const code = await login(ctx, args);
   if (code !== 0) return code;
-  const after = (await credentialsForApi(ctx))?.key;
-  if (after !== undefined && after !== before) {
+  const after = await credentialsForApi(ctx);
+  if (after && after.key !== before && !after.background_sync_available) {
     await withSession(ctx, async (s) => {
       await offerHourlySync(s);
       return 0;
@@ -131,9 +132,17 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   const [first, ...rest] = argv;
 
   if (first === undefined && io.interactive) {
-    // No arguments in a terminal: a small menu. Without a terminal it falls through to plain help.
-    const chosen = await runMenu(auth());
-    return chosen ? run(chosen, io, overrides) : 0;
+    // Only the bare interactive entry point repeats after each action.
+    for (;;) {
+      const chosen = await runMenu(auth());
+      if (!chosen) return 0;
+      if (chosen[0] === "menuBack") continue;
+      const code = chosen[0] === "requestNote"
+        ? await withSession(auth(), (session) => requestNote(session))
+        : await run(chosen, io, overrides);
+      if (!deps.persistentMenu || code === 130) return code;
+      io.out("");
+    }
   }
 
   if (first === undefined || first === "-h" || first === "--help") {
@@ -172,15 +181,19 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
         ? "Delete your published Wrapped card after confirmation."
         : "Choose folders, repositories and commit emails. See a local preview, then choose whether to upload a shareable card."
       : cmd.name === "repos" && after[0] === "add"
-        ? "Pick local repositories and commit emails, then confirm before importing."
+        ? "Pick Local Git repositories and commit emails, then confirm before importing."
         : cmd.name === "sync" && after.includes("--schedule")
           ? "Change whether Saltus syncs automatically every hour."
           : cmd.summary;
     io.out(action);
     io.out("");
   }
+  if (cmd.name === "pro") return openPro(auth());
   if (cmd.name === "wrapped") return wrappedCommand(auth(), after);
   if (cmd.name === "login") return loginCommand(auth(), after);
+  if (cmd.name === "request") return withSession(auth(), (session) => requestNote(session));
+  if (cmd.name === "projects") return withSession(auth(), projectsCommand);
+  if (cmd.name === "disconnect") return withSession(auth(), disconnect);
   if (cmd.name === "logout") return logout(auth());
   if (cmd.name === "whoami") return whoami(auth());
   if (cmd.name === "status") return withSession(auth(), (s) => statusCommand(s));
@@ -202,7 +215,7 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   if (cmd.name === "pause") return withSession(auth(), (s) => pauseCommand(s, true));
   if (cmd.name === "resume") return withSession(auth(), (s) => pauseCommand(s, false));
   if (cmd.name === "private") return withSession(auth(), (s) => privateCommand(s, after));
-  if (cmd.name === "journal") return withSession(auth(), (s) => journalCommand(s, after));
+  if (cmd.name === "journal") return withSession(auth(), async (s) => (await requireKey(s)) ? journalCommand(s, after) : 1);
   if (cmd.name === "forget") return withSession(auth(), (s) => forgetCommand(s, after));
 
   if (cmd.name === "notes") return withSession(auth(), (s) => notesCommand(s, after));
@@ -216,7 +229,7 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
 
 /** Runs the command first so a registry check cannot delay its first prompt. */
 export async function runInteractiveCli(argv: readonly string[], io: Io = defaultIo, deps = defaultDeps()): Promise<number> {
-  const code = await run(argv, io, { ...deps, showCommandPreviews: true });
+  const code = await run(argv, io, { ...deps, persistentMenu: true, showCommandPreviews: true });
   if (code === 0 && findCommand(argv) && argv[0] !== "help" && argv[0] !== "update" &&
       !argv.some((arg) => arg === "--quiet" || arg === "--help" || arg === "-h")) {
     await notifyAboutUpdate(io, deps, getVersion());

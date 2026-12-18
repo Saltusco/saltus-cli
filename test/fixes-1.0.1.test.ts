@@ -284,7 +284,7 @@ async function connectedState(change: (s: SyncState) => void = () => undefined):
 describe("login offers to turn hourly sync back on", () => {
   it("with connected repos and no schedule: asks, Enter installs it as connect git does", async () => {
     await connectedState();
-    const r = await cli(["login"], [[/^Turn hourly sync back on\?/, ""]]);
+    const r = await cli(["login", "--device"], [[/^Turn hourly sync back on\?/, ""]]);
     expect(r.code).toBe(0);
     expect(r.asked).toEqual([RESTORE_HOURLY_QUESTION]);
     expect(r.out).toContain("Logged in as ada");
@@ -295,7 +295,7 @@ describe("login offers to turn hourly sync back on", () => {
 
   it("n leaves it off and says how to turn it on", async () => {
     await connectedState();
-    const r = await cli(["login"], [[/^Turn hourly sync back on\?/, "n"]]);
+    const r = await cli(["login", "--device"], [[/^Turn hourly sync back on\?/, "n"]]);
     expect(r.code).toBe(0);
     expect(r.out).toContain("saltus sync --schedule on");
     expect(osCalls).toEqual([]);
@@ -304,7 +304,7 @@ describe("login offers to turn hourly sync back on", () => {
 
   it("without a terminal: installs nothing and prints the command", async () => {
     await connectedState();
-    const r = await cli(["login"], null);
+    const r = await cli(["login", "--device"], null);
     expect(r.code).toBe(0);
     expect(r.out).toContain(RESTORE_HOURLY_HINT);
     expect(osCalls).toEqual([]);
@@ -312,7 +312,7 @@ describe("login offers to turn hourly sync back on", () => {
   });
 
   it("no connected repos: no question", async () => {
-    const r = await cli(["login"], []);
+    const r = await cli(["login", "--device"], []);
     expect(r.code).toBe(0);
     expect(r.asked).toEqual([]);
     expect(r.out).not.toContain("hourly");
@@ -322,7 +322,7 @@ describe("login offers to turn hourly sync back on", () => {
     await connectedState((s) => {
       s.auto_sync = false;
     });
-    const r = await cli(["login"], []);
+    const r = await cli(["login", "--device"], []);
     expect(r.code).toBe(0);
     expect(r.asked).toEqual([]);
     expect(osCalls).toEqual([]);
@@ -330,9 +330,9 @@ describe("login offers to turn hourly sync back on", () => {
 
   it("schedule already installed: no question", async () => {
     await connectedState();
-    expect((await cli(["login"], [[/^Turn hourly sync back on\?/, "y"]])).code).toBe(0);
+    expect((await cli(["login", "--device"], [[/^Turn hourly sync back on\?/, "y"]])).code).toBe(0);
     osCalls = [];
-    const again = await cli(["login", "--force"], []);
+    const again = await cli(["login", "--device", "--force"], []);
     expect(again.code).toBe(0);
     expect(again.asked).toEqual([]);
   });
@@ -340,7 +340,7 @@ describe("login offers to turn hourly sync back on", () => {
   it("already logged in: no new login, no question", async () => {
     await connectedState();
     await saveLogin();
-    const r = await cli(["login"], []);
+    const r = await cli(["login", "--device"], []);
     expect(r.code).toBe(0);
     expect(r.out).toContain("Already logged in");
     expect(r.asked).toEqual([]);
@@ -349,7 +349,7 @@ describe("login offers to turn hourly sync back on", () => {
   it("a failed login asks nothing", async () => {
     await connectedState();
     api.routes.set(`POST ${API}/device/poll`, { status: 200, body: { status: "denied" } });
-    const r = await cli(["login"], []);
+    const r = await cli(["login", "--device"], []);
     expect(r.code).toBe(1);
     expect(r.asked).toEqual([]);
   });
@@ -359,7 +359,7 @@ describe("login offers to turn hourly sync back on", () => {
 
 describe("login URL", () => {
   it("opens the plain activation page and prints the code on its own line", async () => {
-    const r = await cli(["login"], null);
+    const r = await cli(["login", "--device"], null);
     expect(r.code).toBe(0);
     expect(opened).toEqual(["https://product.saltusco.com/cli/activate"]);
     expect(r.out).toMatch(new RegExp(`^ +Your code: ${USER_CODE}$`, "m"));

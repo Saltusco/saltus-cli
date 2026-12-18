@@ -1,3 +1,4 @@
+import { PATHS, withSession } from "../sync/session.js";
 import os from "node:os";
 import { safeText } from "../io.js";
 import path from "node:path";
@@ -17,7 +18,7 @@ import {
 import type { Io } from "../io.js";
 import { WRAPPED_YEAR } from "./allowlist.js";
 import { countAuthors, EMAIL_PATTERN, isBot, parseSelection, parseToggleAnswer, pickerQuestion, type AuthorCount } from "./authors.js";
-import { buildUpload, totalCommits, type PayloadCommit } from "./payload.js";
+import { buildUpload, totalCommits } from "./payload.js";
 import { formatTeaser, plural } from "./summary.js";
 import { deleteFlow, uploadFlow, type Session } from "./upload.js";
 
@@ -231,7 +232,7 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
     emails = await pickEmails(ask, io, authors, preticked);
   }
   const mine = new Set(emails);
-  const commits: PayloadCommit[] = scanned.filter((c) => mine.has(c.authorEmail));
+  const commits = scanned.filter((c) => mine.has(c.authorEmail));
   const upload = buildUpload(commits, WRAPPED_YEAR);
 
   io.out("");
@@ -248,7 +249,48 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
     ...emails.map((e) => `--email ${quote(e)}`),
     "--yes",
   ].join(" ");
-  return uploadFlow(s, upload, rerun);
+  if (io.interactive && !s.yes) {
+    s.onPublished = async owner => {
+      if (!owner || (await credentialsForApi(s.ctx))?.account_id !== owner) return;
+      io.out("Keep a work journal with these repositories? Saltus will sync repository names, commit details and messages for verified emails from the last 365 days, then sync hourly even when signed out. Existing privacy settings stay in place.");
+      if (!await s.confirm("Start tracking these repositories? (y/N) ", false)) return;
+      s.releaseInput?.();
+      const { connectCommand } = await import("../sync/commands.js");
+      const result = await withSession(s.ctx, session => connectCommand(session, [], { repos, emails, owner }));
+      if (result !== 0) io.err("Your card is ready. To finish setup, run saltus connect git.");
+    };
+  }
+  // Resolve identities after sign-in. Reuse the local scan and never put
+  // author addresses or unverified totals in the public card request.
+  return uploadFlow(s, async key => {
+    const me = await fetchMe(s.ctx, key, s.signal);
+    if (me.kind !== "ok") {
+      io.err("Could not confirm your Saltus account. Nothing uploaded. Check saltus whoami and retry.");
+      return null;
+    }
+    const verified = new Set([me.me.email.trim().toLowerCase()]);
+    if (commits.every(c => verified.has(c.authorEmail))) return upload;
+    const result = await s.ctx.api.request("GET", PATHS.emails, { key, signal: s.signal });
+    if (result.status !== 200) {
+      io.err("Could not check your verified commit emails. Nothing uploaded. Please retry.");
+      return null;
+    }
+    const entries = (result.data as { emails?: unknown } | null)?.emails;
+    if (Array.isArray(entries)) {
+      for (const entry of entries) {
+        if (entry?.verified === true && typeof entry.email === "string") verified.add(entry.email.toLowerCase());
+      }
+    }
+    const eligible = commits.filter(c => verified.has(c.authorEmail));
+    if (eligible.length === commits.length) return upload;
+    io.err("Only verified commit emails count toward a public card. Verify additional addresses in Saltus or connect GitHub for noreply addresses.");
+    if (!eligible.length || s.yes) {
+      io.err("Nothing uploaded. Rerun Wrapped with verified emails.");
+      return null;
+    }
+    io.out("The upload preview below excludes unverified commits.");
+    return buildUpload(eligible, WRAPPED_YEAR);
+  }, rerun);
 }
 
 function isAbort(error: unknown): boolean {
@@ -301,7 +343,7 @@ export async function wrappedCommand(ctx: AuthContext, argv: readonly string[]):
       io.err("Please answer y or n.");
     }
   };
-  const session: Session = { ctx, signal, yes: args.yes, confirm };
+  const session: Session = { ctx, signal, yes: args.yes, confirm, ask, releaseInput: () => { rl?.off("close", onSigint); rl?.close(); rl = undefined; } };
 
   try {
     return args.delete ? await deleteFlow(session) : await teaserAndUpload(ask, session, args);

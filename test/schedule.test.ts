@@ -340,7 +340,7 @@ describe("saltus sync --schedule, status, logout", () => {
     await cli(["sync", "--schedule", "on"], deps);
     const out = await cli(["logout"], deps);
     expect(out.out).toContain("Logged out.");
-    expect(out.out).toContain("Hourly sync removed.");
+    expect(out.out).not.toContain("Hourly sync");
     expect(existsSync(launchAgentPath(home))).toBe(false);
   });
 
@@ -446,19 +446,17 @@ describe("saltus (no arguments): menu", () => {
     expect(menuKey(2, { name: "c", ctrl: true })).toEqual({ selected: 2, done: "quit" });
   });
 
-  it("number keys run the chosen command (here: Status)", async () => {
+  it("number keys run the chosen command (here: Help)", async () => {
     const r = await cli([], { ask: () => Promise.resolve("5") }, true);
     expect(r.code).toBe(0);
     expect(r.out).toContain("1. Get your Wrapped");
-    expect(r.out).toContain("5. Status");
-    expect(r.out).toMatch(/Logged in\s+no/);
+    expect(r.out).toContain("5. Help");
+    expect(r.out).toContain("Usage: saltus");
   });
 
-  it("journal asks for the text, then saves it", async () => {
-    const answers = ["3", "Menu entry"];
-    const r = await cli([], { ask: () => Promise.resolve(answers.shift() ?? "") }, true);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("Saved on this computer");
+  it("hides journal from guests", async () => {
+    const r = await cli([], { ask: () => Promise.resolve("") }, true);
+    expect(r.out).not.toContain("journal entry");
   });
 
   it("Enter quits; without a terminal it is plain help", async () => {

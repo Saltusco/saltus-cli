@@ -158,6 +158,14 @@ async function wrapped(args: string[], answers: string[] | null, extra: Partial<
     sleep: () => Promise.resolve(),
     openUrl: (url) => {
       opened.push(url);
+      if (url.includes("/cli/signin#")) {
+        const params = new URLSearchParams(new URL(url).hash.slice(1));
+        const link = "http://127.0.0.1:" + params.get("port") + "/saltus?ticket=" + "a".repeat(43) + "&state=";
+        return fetch(link+"invalid").then(async r => {
+          expect(r.status).toBe(400);
+          return (await fetch(link+params.get("state"))).ok;
+        });
+      }
       return Promise.resolve(true);
     },
     timeoutMs: 5_000,
@@ -250,18 +258,14 @@ describe("teaser and upload (interactive)", () => {
     expect(posts()).toEqual([]);
   });
 
-  it("not logged in: runs the device login, then continues", async () => {
-    api.routes.set("POST /api/v1/cli/device/start", {
-      status: 200,
-      body: { device_code: "dev", user_code: "WDJB-MJHT", interval: 1, expires_in: 600 },
-    });
-    api.routes.set("POST /api/v1/cli/device/poll", { status: 200, body: { status: "approved", key: KEY, key_prefix: KEY.slice(0, 12) } });
-    const { code, out } = await wrapped([folder(), "--email", ME], ["", "", "n"]);
+  it("signed out: Google returns without activation and resumes Wrapped", async () => {
+    api.routes.set("POST /api/v1/cli/browser/redeem", { status: 200, body: { status: "approved", key: KEY, key_prefix: KEY.slice(0, 12) } });
+    const { code, out } = await wrapped([folder(), "--email", ME], ["", "3", "", "n"]);
     expect(code).toBe(0);
-    expect(out).toContain("First, log in to Saltus.");
+    expect(out).toContain("Sign in with Google");
     expect(out).toContain("Logged in as ada");
     expect(posts()).toEqual([expectedUpload()]);
-    expect(opened.filter((u) => u.includes("/cli/activate"))).toHaveLength(1);
+    expect(opened.filter((u) => u.includes("/cli/signin#provider=google"))).toHaveLength(1);
   });
 
   it("existing card: warns with both counts; N keeps it", async () => {

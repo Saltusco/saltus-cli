@@ -226,7 +226,7 @@ describe("saltus tools", () => {
     const r = await cli(["tools"]);
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/^GitHub\s+connected as ada, 12 repos$/m);
-    expect(r.out).toMatch(/^CLI\s+2 repos, last upload \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/m);
+    expect(r.out).toMatch(/^Local Git\s+2 repos, last upload \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/m);
     expect(r.out).toContain("Computers:");
     expect(r.out).toMatch(/^ {2}Work laptop\s+last used \d{4}-\d{2}-\d{2} \d{2}:\d{2} {2}\(this computer\)$/m);
     expect(r.out).toMatch(/^ {2}Home\s+last used never$/m);
@@ -241,7 +241,7 @@ describe("saltus tools", () => {
     });
     const r = await cli(["tools"]);
     expect(r.out).toMatch(/^GitHub\s+not connected/m);
-    expect(r.out).toMatch(/^CLI\s+0 repos, last upload never$/m);
+    expect(r.out).toMatch(/^Local Git\s+0 repos, last upload never$/m);
     expect(r.out).toContain("Computers: none");
   });
 

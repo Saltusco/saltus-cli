@@ -322,43 +322,44 @@ describe("status Notes row", () => {
       body: { repo_count: 0, commit_count: 0, journal_count: 0, last_upload_at: null, notes_include_cli: false },
     });
     const no = await cli(["status"]);
-    expect(no.out).toMatch(/^Notes\s+CLI commits aren't in your notes yet\. Coming soon\.$/m);
-    expect(NOTES_EXCLUDE_CLI).toContain("aren't in your notes yet");
+    expect(no.out).toMatch(/^Notes\s+CLI commits are excluded from notes\.$/m);
+    expect(NOTES_EXCLUDE_CLI).toContain("are excluded from notes");
   });
 });
 
 describe("connect git label check", () => {
+  beforeEach(async () => { await connected({repos:[repo(ALPHA_KEY, "proj", alpha)]}); });
   const untick = [/Press Enter to confirm, or type 1 to untick/, ""] as [RegExp, string];
 
   it("a label of just y/yes/n/no is checked; no asks for the label again", async () => {
     const r = await cli(
       ["connect", "git", path.dirname(fresh)],
       [
-        [/Label for .*proj/, "YES"],
+        [/Choose 1/, ""], [/Choose a unique Saltus display name for .*proj/, "YES"],
         [/^Use 'YES' as the label for proj\? \(y\/N\) $/, "n"],
-        [/Label for .*proj/, "n"],
+        [/Choose a unique Saltus display name for .*proj/, "n"],
         [/^Use 'n' as the label for proj\? \(y\/N\) $/, ""], // default is no
-        [/Label for .*proj/, ""],
+        [/Choose a unique Saltus display name for .*proj/, "newname"],
         untick,
         [/Upload them\?/, "n"],
       ],
     );
     expect(r.code).toBe(0);
-    expect(r.asked.filter((q) => q.startsWith("Label for"))).toHaveLength(3);
-    expect(posted(`POST ${API}/repos`)).toEqual([expect.objectContaining({ label: "proj" })]);
+    expect(r.asked.filter((q) => q.startsWith("Choose a unique Saltus display name for"))).toHaveLength(3);
+    expect(posted(`POST ${API}/repos`)).toEqual([expect.objectContaining({ label: "newname" })]);
   });
 
   it("yes keeps it", async () => {
     const r = await cli(
       ["connect", "git", path.dirname(fresh)],
-      [[/Label for .*proj/, "y"], [/^Use 'y' as the label for proj\?/, "y"], untick, [/Upload them\?/, "n"]],
+      [[/Choose 1/, ""], [/Choose a unique Saltus display name for .*proj/, "y"], [/^Use 'y' as the label for proj\?/, "y"], untick, [/Upload them\?/, "n"]],
     );
     expect(r.code).toBe(0);
     expect(posted(`POST ${API}/repos`)).toEqual([expect.objectContaining({ label: "y" })]);
   });
 
   it("other labels aren't questioned", async () => {
-    const r = await cli(["connect", "git", path.dirname(fresh)], [[/Label for .*proj/, "yesterday"], untick, [/Upload them\?/, "n"]]);
+    const r = await cli(["connect", "git", path.dirname(fresh)], [[/Choose 1/, ""], [/Choose a unique Saltus display name for .*proj/, "yesterday"], untick, [/Upload them\?/, "n"]]);
     expect(r.asked.some((q) => q.startsWith("Use '"))).toBe(false);
     expect(posted(`POST ${API}/repos`)).toEqual([expect.objectContaining({ label: "yesterday" })]);
   });
@@ -376,7 +377,7 @@ describe("connect git upload screen", () => {
     const r = await cli(
       ["connect", "git", path.dirname(fresh)],
       [
-        [/Label for .*proj/, ""],
+        [/Choose 1/, ""],
         untick,
         [/Upload them\?/, "1"],
         [/^New label for proj \(press Enter to keep it\): $/, "my project"],
@@ -396,7 +397,7 @@ describe("connect git upload screen", () => {
   });
 
   it("a wrong number asks again; n still skips the import", async () => {
-    const r = await cli(["connect", "git", path.dirname(fresh)], [[/Label for/, ""], untick, [/Upload them\?/, "7"], [/Upload them\?/, "n"]]);
+    const r = await cli(["connect", "git", path.dirname(fresh)], [[/Choose 1/, ""], untick, [/Upload them\?/, "7"], [/Upload them\?/, "n"]]);
     expect(r.code).toBe(0);
     expect(r.err).toContain("Type a repo's number (1 to 1) to rename it, y to upload or n to skip.");
     expect(r.out).toContain("Not imported.");
@@ -410,7 +411,7 @@ describe("connect git upload screen", () => {
     });
     const r = await cli(
       ["connect", "git", path.dirname(fresh)],
-      [[/Label for/, ""], untick, [/Upload them\?/, "1"], [/New label for proj/, "other"], [/Upload them\?/, "n"]],
+      [[/Choose 1/, ""], untick, [/Upload them\?/, "1"], [/New label for proj/, "other"], [/Upload them\?/, "n"]],
     );
     expect(r.code).toBe(0);
     expect(r.err).toContain("Saltus refused the request: That label is taken.");

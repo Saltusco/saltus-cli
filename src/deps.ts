@@ -9,6 +9,7 @@ import type { Runner } from "./sync/schedule.js";
  * defaults; tests replace some of them (see `run` in cli.ts).
  */
 export interface Deps {
+  readonly persistentMenu?: boolean;
   readonly env: NodeJS.ProcessEnv;
   readonly configDir: string;
   readonly openUrl: (url: string) => Promise<boolean>;

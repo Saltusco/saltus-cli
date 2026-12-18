@@ -89,10 +89,43 @@ interface Note {
 }
 
 /** `saltus notes [--limit N]`: your latest notes, newest first, each with its link. */
+async function browseNotes(s: Session, kind?: string): Promise<number> {
+  const { io, deps } = s.ctx;
+  let offset = 0;
+  const size = 10;
+  for (;;) {
+    const data = await getData(s, INFO_PATHS.notes(size+1) + "&offset=" + offset + (kind ? "&kind=" + kind : ""));
+    if (!data) return 1;
+    const list = field(data, "notes");
+    if (!Array.isArray(list) || !list.length) { io.out("No notes yet."); return 0; }
+    const page = list.slice(0, size);
+    page.forEach((note, i) => io.out((i+1) + ". " + clean(stringField(note, "title") ?? "Note", 120) + " · " + dayOf(field(note, "period_start")) + " – " + dayOf(field(note, "period_end"))));
+    if (!s.canAsk) return 0;
+    const input = (await s.ask("Choose a note" + (list.length > size ? ", n for next" : "") + (offset ? ", p for previous" : "") + ", Enter to go back: ")).trim();
+    if (!input) return 0;
+    if (input === "n" && list.length > size) { offset += size; continue; }
+    if (input === "p" && offset) { offset -= size; continue; }
+    const picked = page[Number(input)-1];
+    const id = stringField(picked, "id");
+    if (!id || !/^[a-f0-9-]{36}$/i.test(id)) { io.err("Choose a note number."); continue; }
+    const action = (await s.ask("1. Read in terminal  2. Open in browser  Enter to go back: ")).trim();
+    if (action === "1") {
+      const result = await getData(s, "/api/v1/cli/notes/read/" + id);
+      const content = stringField(result, "content");
+      if (content) for (const line of content.split("\n")) io.out(clean(line, 20000));
+    } else if (action === "2") {
+      const url = "https://product.saltusco.com/reports/" + id;
+      if (!await deps.openUrl(url).catch(() => false)) io.out(url);
+    }
+  }
+}
+
 export async function notesCommand(s: Session, argv: readonly string[]): Promise<number> {
   const { io } = s.ctx;
   const kind = argv[0] === "--kind" ? argv[1] : undefined;
   const filtered = kind && ["weekly", "monthly", "quarterly", "annual", "on_demand"].includes(kind) && argv.length === 2;
+  if (argv.length === 1 && argv[0] === "--browse") return browseNotes(s);
+  if (filtered && s.canAsk && s.ctx.deps.persistentMenu) return browseNotes(s, kind);
   const limit = filtered ? MAX_NOTES : parseNotesArgs(argv);
   if (limit === null) {
     io.err(NOTES_USAGE);
@@ -222,7 +255,7 @@ export async function toolsCommand(s: Session, argv: readonly string[]): Promise
   const cliText = `${plural(cliRepos, "repo")}, last upload ${localTime(stringField(cli, "last_upload_at") ?? null)}`;
   for (const line of alignRows([
     ["GitHub", githubText],
-    ["CLI", cliText],
+    ["Local Git", cliText],
   ])) {
     io.out(line);
   }

@@ -58,6 +58,7 @@ export interface RequestOptions {
   /** Sent as a Bearer token, only ever to this client's own origin. */
   readonly key?: string;
   readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
 }
 
 /**
@@ -78,7 +79,7 @@ export class ApiClient {
   }
 
   async request(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, options: RequestOptions = {}): Promise<ApiResponse> {
-    if (!path.startsWith("/api/v1/cli/")) throw new Error("Unexpected API path.");
+    if (!path.startsWith("/api/v1/cli/") && !(method === "POST" && options.key === undefined && ["/api/v1/signup", "/api/v1/signup-confirm"].includes(path))) throw new Error("Unexpected API path.");
     const url = new URL(path, this.origin);
     const headers: Record<string, string> = {
       Accept: "application/json",
@@ -90,7 +91,7 @@ export class ApiClient {
       headers.Authorization = `Bearer ${options.key}`;
     }
 
-    const timeout = AbortSignal.timeout(this.timeoutMs);
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
     const fail = (error: unknown): never => {

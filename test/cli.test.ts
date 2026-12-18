@@ -17,14 +17,14 @@ async function capture(argv: string[], interactive = false): Promise<{ code: num
 }
 
 const EXPECTED = [
-  "help", "login", "logout", "whoami", "wrapped", "connect git", "repos", "tools",
-  "preview", "sync", "pause", "resume", "private", "journal", "notes", "stats",
+  "help", "pro", "login", "logout", "disconnect", "projects", "whoami", "wrapped", "connect git", "repos", "tools",
+  "preview", "sync", "pause", "resume", "private", "journal", "request", "notes", "stats",
   "status", "forget", "update",
 ];
 const IMPLEMENTED = new Set([
-  "help", "wrapped", "login", "logout", "whoami", "status",
+  "help", "pro", "wrapped", "login", "logout", "disconnect", "projects", "whoami", "status",
   "connect git", "repos", "preview", "sync", "pause", "resume", "private", "journal", "forget", "update",
-  "notes", "stats", "tools",
+  "request", "notes", "stats", "tools",
 ]);
 
 describe("help", () => {

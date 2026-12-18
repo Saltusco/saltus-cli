@@ -27,6 +27,9 @@ export interface Session {
   readonly signal: AbortSignal;
   /** --yes: answer yes to every question except opening the browser. */
   readonly yes: boolean;
+  ask?: (question: string) => Promise<string>;
+  releaseInput?: () => void;
+  onPublished?: (owner: string | undefined) => Promise<void>;
   /** Asks a yes/no question; an empty answer means `defaultYes`. Only called when interactive. */
   readonly confirm: (question: string, defaultYes: boolean) => Promise<boolean>;
 }
@@ -66,7 +69,7 @@ async function fail(s: Session, res: ApiResponse): Promise<number> {
 }
 
 /** Steps after the teaser: confirm, log in if needed, warn about a replace, preview, upload, show and open the link. */
-export async function uploadFlow(s: Session, upload: WrappedUpload, rerun: string): Promise<number> {
+export async function uploadFlow(s: Session, publicCard: (key: string) => Promise<WrappedUpload | null>, rerun: string): Promise<number> {
   const { io, api, deps } = s.ctx;
   io.out("");
   if (!s.yes) {
@@ -79,9 +82,18 @@ export async function uploadFlow(s: Session, upload: WrappedUpload, rerun: strin
   }
 
   let credentials = await credentialsForApi(s.ctx);
+  const signedInAtStart = Boolean(credentials);
   if (!credentials) {
-    io.out("First, log in to Saltus.");
-    const code = await loginFlow(s.ctx, { force: false, name: undefined }, s.signal);
+    if (!io.interactive || s.yes || !s.ask) {
+      io.err("Sign in with saltus login --email or create an account with saltus login --signup first.");
+      return 1;
+    }
+    io.out("Your full card is free. Choose how to continue.");
+    io.out("1. Create a free account here\n2. Sign in by email here\n3. Sign in with Google\n4. Sign in with GitHub");
+    const choice = (await s.ask("Choose 1–4, or press Enter to cancel: ")).trim();
+    if (!["1","2","3","4"].includes(choice)) { io.out("Nothing uploaded."); return 0; }
+    s.releaseInput?.();
+    const code = await loginFlow(s.ctx, { force: false, name: undefined, signup: choice === "1", email: choice === "2", provider: choice === "3" ? "google" : choice === "4" ? "github" : undefined }, s.signal);
     if (code !== 0) return code;
     credentials = await credentialsForApi(s.ctx);
     if (!credentials) {
@@ -92,6 +104,8 @@ export async function uploadFlow(s: Session, upload: WrappedUpload, rerun: strin
   }
   const key = credentials.key;
 
+  const upload = await publicCard(key);
+  if (!upload) return 1;
   const total = totalCommits(upload);
   const existing = await api.request("GET", WRAPPED_PATH, { key, signal: s.signal });
   const replacing = existing.status === 200;
@@ -132,14 +146,15 @@ export async function uploadFlow(s: Session, upload: WrappedUpload, rerun: strin
   if (field(res.data, "created") === true) io.out("We also emailed you the link.");
 
   // --yes never opens a browser on its own; it only skips the questions before the upload.
-  if (io.interactive && !s.yes && (await s.confirm("Open in your browser? (Y/n) ", true))) {
+  if (io.interactive && !s.yes && (await s.confirm(signedInAtStart ? "Open in your browser? (Y/n) " : "Open in your browser? (y/N) ", signedInAtStart))) {
     // A replaced card keeps its link, so the browser may still have the old one cached.
     const opened = await deps.openUrl(replacing ? cacheBusted(url, deps.now()) : url);
     if (!opened) io.out("Could not open your browser. Use the link above.");
   }
+  await s.onPublished?.(credentials.account_id);
   if (io.interactive) {
     io.out("");
-    io.out("Your year is done. Your next one can write itself. Sign up for Saltus Pro to keep a weekly, monthly, quarterly or annual journal of your work, ready for 1:1s, performance reviews, client updates or just showing off.");
+    io.out("Your year is done. Your next one can write itself. Sign up for Saltus Pro to keep a weekly, monthly, quarterly and annual journal of your work, ready for 1:1s, performance reviews, client updates or just showing off.");
     io.out("Get Pro: https://saltusco.com/pricing");
   }
   return 0;

@@ -9,7 +9,7 @@ import { isBot } from "../wrapped/authors.js";
 import type { Host, RepoState, SyncState } from "./state.js";
 
 /** Days of history imported when a repo is connected. */
-export const IMPORT_DAYS = 60;
+export const IMPORT_DAYS = 365;
 export const FETCH_TIMEOUT_MS = 30_000;
 export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_EXTENSIONS = 30;

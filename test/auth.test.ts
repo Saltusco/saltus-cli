@@ -338,12 +338,13 @@ describe("logout", () => {
 });
 
 describe("status", () => {
-  it("shows logged-out state and the API", async () => {
+  it("shows logged-out state without internal details", async () => {
     const { code, out } = await cli(["status"]);
     expect(code).toBe(0);
     expect(out).toContain("no (run saltus login)");
-    expect(out).toContain(`${api.url}  (non-default)`);
-    expect(out).toContain("Coming soon");
+    expect(out).toMatch(/Custom server/);
+    expect(out).not.toMatch(/^API\s/m);
+    expect(out).not.toContain("Coming soon");
     expect(api.requests).toHaveLength(0); // status works offline
   });
 
@@ -368,7 +369,7 @@ describe("SALTUS_API_URL", () => {
       const { code, out, err } = await cli(argv, { testApiBaseUrl: undefined, env: { SALTUS_API_URL: "https://preview.example.com/" } });
       expect(code).toBe(0);
       expect(err).toContain("Using a non-default Saltus API: https://preview.example.com");
-      if (argv[0] === "status") expect(out).toContain("https://preview.example.com  (non-default)");
+      if (argv[0] === "status") expect(out).not.toContain("https://preview.example.com  (non-default)");
     }
   });
 
@@ -382,7 +383,7 @@ describe("SALTUS_API_URL", () => {
   it("uses the production API with no warning by default", async () => {
     const { err, out } = await cli(["status"], { testApiBaseUrl: undefined, env: {} });
     expect(err).toBe("");
-    expect(out).toContain(API_BASE_URL);
+    expect(out).not.toContain(API_BASE_URL);
     expect(out).not.toContain("non-default");
   });
 });

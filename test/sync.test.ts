@@ -134,7 +134,7 @@ beforeAll(async () => {
   sha.merge = merge(alpha, "feature", "2026-11-14T12:00:00+00:00");
 
   // beta is a clone of alpha (same SHAs, sent once) plus one commit of its own.
-  beta = path.join(box.root, "code", "beta");
+  beta = path.join(box.root, "code", "work");
   git(box.root, ["clone", "-q", alpha, beta]);
   sha.beta = commit(beta, { email: ME, date: "2026-11-15T09:00:00+01:00", message: "fix: work secret\n", files: { "x.py": "x\n" } });
 
@@ -182,14 +182,13 @@ describe("connect git", () => {
     expect(err).toContain("interactive terminal");
   });
 
-  it("connects repos, verifies emails, imports the last 60 days and saves the auto-sync choice", async () => {
+  it("connects repos, verifies emails, imports the last 90 days and saves the auto-sync choice", async () => {
     const r = await cli(
       ["connect", "git", path.join(box.root, "code")],
       [
         [/Which repositories\?/, ""], // Enter alone: no default, asked again
         [/Which repositories\?/, "all"],
-        [/Label for .*alpha/, ""], // default: the folder name
-        [/Label for .*beta/, "work"],
+        [/Choose 1/, "2"],
         [/Type numbers to tick/, UNVERIFIED], // tick my other email too
         [/Type numbers to tick/, ""],
         [/Code for me2@example.com/, "000000"], // wrong code
@@ -197,7 +196,7 @@ describe("connect git", () => {
         [/Upload them\?/, ""],
       ],
     );
-    expect(r.out).toMatch(/Found 2 repositories:\s+1\. alpha\s+2\. beta/);
+    expect(r.out).toMatch(/Found 2 repositories:\s+1\. alpha\s+2\. work/);
     expect(r.err).toContain("Type the numbers of the repositories to connect (1 to 2), or all.");
     expect(r.asked.filter((q) => /Which repositories/.test(q))).toHaveLength(2);
     expect(r.asked.some((q) => /every hour/i.test(q))).toBe(false); // hourly sync is not a question
@@ -224,7 +223,7 @@ describe("connect git", () => {
     // Email verification was started for the unverified pick only.
     expect(sent(`POST ${API}/emails`).map((q) => q.body)).toEqual([{ email: UNVERIFIED }]);
 
-    // The import: my commits from the last 60 days, merges and bots skipped, a shared SHA sent once.
+    // The import: my commits from the last 90 days, merges and bots skipped, a shared SHA sent once.
     const commits = commitsSent();
     expect(commits.map((c) => c.sha).sort()).toEqual([sha.parser, sha.feature, sha.beta].sort());
     expect(commits.every((c) => c.author_email === ME)).toBe(true); // never the unverified email
@@ -247,7 +246,7 @@ describe("connect git", () => {
     expect(s.emails).toEqual([ME]);
     expect(s.auto_sync).toBe(true);
     expect(s.repos.map((x) => x.label)).toEqual(["alpha", "work"]);
-    expect(s.repos[0]?.import_from).toBe("2026-10-02");
+    expect(s.repos[0]?.import_from).toBe("2026-09-03");
     expect(s.last_sync_at).toBe(new Date(NOW).toISOString());
   });
 

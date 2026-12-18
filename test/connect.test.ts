@@ -111,7 +111,7 @@ describe("repo picker", () => {
       ["connect", "git", multi],
       [
         [/Which repositories\?/, "2"],
-        [/Label for .*r2/, ""],
+        [/Choose 1/, ""],
         [/Press Enter to confirm, or type 1 to untick/, ""], // one author (pre-ticked)
         [/Upload them\?/, "n"],
       ],
@@ -119,12 +119,12 @@ describe("repo picker", () => {
     expect(r.code).toBe(0);
     expect(r.asked).toContain(PICK_REPOS_QUESTION);
     expect(r.out).toMatch(/1\. r1\s+2\. r2/);
-    expect(r.asked.filter((q) => q.startsWith("Label for"))).toHaveLength(1);
+    expect(r.asked.filter((q) => q.startsWith("Choose a unique"))).toHaveLength(0);
     expect(posted(`POST ${API}/repos`)).toEqual([expect.objectContaining({ label: "r2" })]);
   });
 
   it("with one repo, no picker question", async () => {
-    const r = await cli(["connect", "git", solo], [[/Label for/, ""], [/type 1 to tick/, "1"], [/type 1 to untick/, ""]]);
+    const r = await cli(["connect", "git", solo], [[/Choose 1/, ""], [/type 1 to tick/, "1"], [/type 1 to untick/, ""]]);
     expect(r.code).toBe(0);
     expect(r.out).toContain("Found 1 repository: only");
     expect(r.asked.some((q) => q === PICK_REPOS_QUESTION)).toBe(false);
@@ -145,7 +145,7 @@ describe("GitHub noreply addresses", () => {
     const r = await cli(
       ["connect", "git", solo],
       [
-        [/Label for/, ""],
+        [/Choose 1/, ""],
         [/Press Enter to confirm, or type 1 to tick/, "1"], // one author, not ticked yet
         [/Press Enter to confirm, or type 1 to untick/, ""],
       ],
@@ -160,7 +160,7 @@ describe("GitHub noreply addresses", () => {
 describe("error messages", () => {
   it("a 4xx shows the server's reason, never 'try again later'", async () => {
     api.routes.set(`POST ${API}/repos`, { status: 400, body: { detail: "Label must be 1-60 characters." } });
-    const r = await cli(["connect", "git", solo], [[/Label for/, ""]]);
+    const r = await cli(["connect", "git", solo], [[/Choose 1/, ""]]);
     expect(r.code).toBe(1);
     expect(r.err).toContain("Saltus refused the request: Label must be 1-60 characters.");
     expect(r.err).not.toMatch(/try again later|HTTP 400/i);
@@ -175,7 +175,7 @@ describe("error messages", () => {
 
 describe("hourly sync by default", () => {
   it("is installed without a question", async () => {
-    const r = await cli(["connect", "git", multi], [[/Which repositories/, "all"], [/Label for/, ""], [/Label for/, ""], [/type 1 to untick/, ""], [/Upload them/, "y"]]);
+    const r = await cli(["connect", "git", multi], [[/Which repositories/, "all"], [/Choose 1/, ""], [/type 1 to untick/, ""], [/Upload them/, "y"]]);
     expect(r.code).toBe(0);
     expect(r.out).toContain(HOURLY_ON_MESSAGE);
     expect(osCalls.at(-1)?.slice(0, 2)).toEqual(["/bin/launchctl", "bootstrap"]);
@@ -183,7 +183,7 @@ describe("hourly sync by default", () => {
 
   it("a failed install is said plainly and connecting still succeeds", async () => {
     osAnswer = () => ({ code: 5, stderr: "Bootstrap failed: 5: Input/output error" });
-    const r = await cli(["connect", "git", solo], [[/Label for/, ""], [/type 1 to tick/, "1"], [/type 1 to untick/, ""]]);
+    const r = await cli(["connect", "git", solo], [[/Choose 1/, ""], [/type 1 to tick/, "1"], [/type 1 to untick/, ""]]);
     expect(r.code).toBe(0);
     expect(r.err).toContain("Hourly sync could not be turned on: launchctl bootstrap failed (exit 5): Bootstrap failed: 5: Input/output error.");
     expect(r.out).not.toContain(HOURLY_ON_MESSAGE);
@@ -200,7 +200,7 @@ describe("status", () => {
     expect(r.out).toMatch(/^Logged in\s+yes, as Work laptop$/m);
     expect(r.out).not.toContain("key");
     const notes = r.out.split("\n").filter((l) => l.startsWith("Notes"));
-    expect(notes).toEqual([expect.stringMatching(/^Notes\s+CLI commits aren't in your notes yet\. Coming soon\.$/)]);
+    expect(notes).toEqual([expect.stringMatching(/^Notes\s+CLI commits are excluded from notes\.$/)]);
     const lines = r.out.trim().split("\n");
     const column = new Set(lines.map((l) => /^\S.*?\s{2,}/.exec(l)?.[0].length));
     expect(column.size).toBe(1); // every value starts in the same column

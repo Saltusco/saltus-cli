@@ -1,3 +1,7 @@
+import { safeText } from "./io.js";
+import { writePrivateFile } from "./sync/state.js";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 
@@ -6,22 +10,34 @@ import { loadSyncCredential } from "./auth/store.js";
 import { APP_BASE_URL } from "./config.js";
 import { StateStore } from "./sync/state.js";
 import { readSchedule } from "./sync/schedule.js";
-import { localTime } from "./sync/session.js";
+import { localTime, withSession } from "./sync/session.js";
 
 type Item = [label: string, action: string];
 const wrapped: Item = ["Get your Wrapped", "wrapped"];
 const help: Item = ["Help", "help"];
-const connect: Item = ["Connect a repo", "connect git"];
+const git: Item = ["Connect Local Git", "connect git"];
+const github: Item = ["Connect GitHub", "/settings/integrations"];
 const groups: Record<string, Item[]> = {
+  loginMenu: [
+    ["Sign in with email", "login --email"],
+    ["Sign in with Google", "login --google"],
+    ["Sign in with GitHub", "login --github"],
+  ],
+  accountMenu: [
+    ["View my account", "whoami"],
+    ["Manage subscription", "pro"],
+    ["Manage computers and commit emails", "/settings/integrations"],
+    ["Disconnect this computer", "disconnect"],
+    ["Sign out", "logout"],
+  ],
   notesMenu: [
-    ["Latest notes", "notes"],
+    ["All notes", "notes --browse"],
     ["Weekly", "notes --kind weekly"],
     ["Monthly", "notes --kind monthly"],
     ["Quarterly", "notes --kind quarterly"],
     ["Annual", "notes --kind annual"],
     ["On-demand", "notes --kind on_demand"],
-    ["Request a note in your browser", "/request"],
-    ["All notes in your browser", "/reports"],
+    ["Generate a note", "requestNote"],
   ],
   statsMenu: [
     ["Last 7 days", "stats --week"],
@@ -29,22 +45,67 @@ const groups: Record<string, Item[]> = {
     ["Custom dates", "dates"],
     ["Open full dashboard", "/dashboard"],
   ],
-  reposMenu: [
-    connect,
-    ["List connected repos", "repos list"],
-    ["Manage repos in your browser", "/settings/integrations"],
-    ["Open projects in your browser", "/projects"],
-  ],
+  connectMenu: [github, git],
+  reposMenu: [github, git, ["Connected repositories", "accountRepos"], ["My projects", "projects"]],
   syncMenu: [
     ["Upload pending work now", "sync"],
     ["View sync status", "status"],
     ["Turn hourly sync on", "sync --schedule on"],
     ["Turn hourly sync off", "sync --schedule off"],
-    ["Sign out of the CLI", "logout"],
+    ["Disconnect this computer", "disconnect"],
   ],
 };
 
-async function home(ctx: AuthContext): Promise<Item[]> {
+type Repo = { provider: string; id: string; label: string };
+async function accountRepos(ctx: AuthContext, key: string): Promise<Repo[] | null> {
+  try {
+    const res = await ctx.api.request("GET", "/api/v1/cli/projects/sources", {key, signal: AbortSignal.timeout(4000)});
+    if (res.status !== 200) return null;
+    const data = res.data as { sources: { service_name: string; items: {external_id: string; label: string}[] }[] };
+    const repos = new Map<string, Repo>();
+    for (const source of data.sources) {
+      if (source.service_name !== "github" && source.service_name !== "cli") continue;
+      for (const item of source.items ?? []) {
+        const id = source.service_name + ":" + item.external_id;
+        repos.set(id, {provider: source.service_name === "cli" ? "Local Git" : "GitHub", id, label: item.label});
+      }
+    }
+    return [...repos.values()];
+  } catch { return null; }
+}
+
+export async function openPro(ctx: AuthContext) {
+  const saved = await credentialsForApi(ctx);
+  const url = saved ? APP_BASE_URL + "/settings/billing" : "https://saltusco.com/pricing";
+  // Matches saltus-landing/components/site/plans.ts and the checkout catalogue.
+  ctx.io.out([
+    "Saltus Pro",
+    "  • Unlimited projects",
+    "  • Weekly, monthly, quarterly and annual notes",
+    "  • On-demand notes whenever you need them",
+    "  • Export to PDF, Word or share cards",
+    "",
+    "Monthly     ₦3,000   for 1 month",
+    "Quarterly   ₦7,000   for 3 months   Save 22%",
+    "Annual     ₦24,000   for 12 months  Save 33%",
+    "",
+    "Savings compared with paying monthly. Pay once and renew when you choose.",
+    "",
+  ].join("\n"));
+  return withSession(ctx, async s => {
+    if (!s.canAsk) {
+      ctx.io.out(url);
+      return 0;
+    }
+    const prompt = saved ? "Open Billing to choose a plan?" : "Open the pricing page to choose a plan?";
+    if (!await s.confirm(prompt + " (y/N) ", false)) return 0;
+    if (!await ctx.deps.openUrl(url).catch(() => false)) ctx.io.out(url);
+    else if (saved && ctx.deps.persistentMenu) await s.ask("Press Enter to refresh your plan. ");
+    return 0;
+  });
+}
+
+async function home(ctx: AuthContext, account: {plan?: string | undefined; renew?: boolean; repos?: Repo[] | null}): Promise<Item[]> {
   const { deps, io, api } = ctx;
   const saved = await credentialsForApi(ctx);
   const result = saved && await fetchMe(ctx, saved.key, AbortSignal.timeout(2500)).catch(() => null);
@@ -52,20 +113,38 @@ async function home(ctx: AuthContext): Promise<Item[]> {
   const state = loaded.kind === "ok" ? loaded.state : null;
   if (!saved || result?.kind === "unauthorized") {
     io.out("Saltus · Signed out");
-    if (state?.auto_sync && await readSchedule(deps.configDir) && await loadSyncCredential(deps.configDir, api.origin)) {
+    const linked = await loadSyncCredential(deps.configDir, api.origin);
+    if (linked && state?.auto_sync && await readSchedule(deps.configDir)) {
       io.out(state.paused ? "Sync paused" : "Hourly sync configured on this computer");
     }
     return [
       wrapped,
-      [saved ? "Sign in again" : "Sign in or create a free account", "login"],
-      ["Write a journal entry offline", "journal"],
+      [saved ? "Sign in again" : "Sign in", "loginMenu"],
+      ["Create a free account", "login --signup"],
+      ["Explore Pro", "pro"],
       help,
-      ["Status of this computer", "status"],
+      ...(linked ? [["Status of this computer", "status"] as Item] : []),
+      ...(linked ? [["Disconnect this computer", "disconnect"] as Item] : []),
     ];
   }
-  const count = state?.repos.length ?? 0;
-  const name = result?.kind === "ok" ? "@" + result.me.username : "Saved login · unable to verify";
-  io.out("Saltus · " + name + " · " + count + (count === 1 ? " repo connected" : " repos connected"));
+  const file = "account-summary.json";
+  const owner = saved.account_id;
+  const repos = account.repos = await accountRepos(ctx, saved.key);
+  let cached: {count?: number; name?: string; plan?: string} = {};
+  try {
+    const record = JSON.parse(await readFile(path.join(deps.configDir, file), "utf8"));
+    if (owner && record.owner === owner && record.origin === api.origin) cached = record;
+  } catch { /* first use */ }
+  const count = repos?.length ?? cached.count;
+  const username = result?.kind === "ok" ? result.me.username : cached.name;
+  account.plan = result?.kind === "ok" ? result.me.plan : cached.plan;
+  account.renew = result?.kind === "ok" && result.me.renew;
+  if (owner && (repos || result?.kind === "ok")) {
+    await writePrivateFile(deps.configDir, file, JSON.stringify({owner, origin: api.origin, name: username, count, plan: account.plan})).catch(() => {});
+  }
+  io.out("Saltus" + (username ? " · @" + username : "") + (count === undefined ? "" : " · " + count + (count === 1 ? " repo connected" : " repos connected")));
+  if (account.plan) io.out("Plan · " + account.plan);
+  if (state?.auto_sync && await readSchedule(deps.configDir)) io.out("Hourly sync scheduled");
   if (state?.last_sync_at) io.out("Last sync " + localTime(state.last_sync_at));
   if (state?.paused) io.out("Sync paused");
   const items: Item[] = [
@@ -75,9 +154,10 @@ async function home(ctx: AuthContext): Promise<Item[]> {
     ["Repositories & projects", "reposMenu"],
     ["Sync & connection status", "syncMenu"],
     wrapped,
+    ["Account & settings", "accountMenu"],
     help,
   ];
-  if (!count) items.unshift(["Connect your first repo", "connect git"]);
+  if (count === 0 && repos && !state?.repos.length) items.unshift(["Connect your first repo", "connectMenu"]);
   return items;
 }
 
@@ -178,20 +258,38 @@ export async function runMenu(ctx: AuthContext): Promise<string[] | null> {
     return item?.[1] ?? null;
   }
   try {
-    const main = await home(ctx);
+    const account: {plan?: string | undefined; renew?: boolean; repos?: Repo[] | null} = {};
+    const main = await home(ctx, account);
     let action = await choose(main);
     while (action) {
       const group = groups[action];
       if (!group) break;
-      action = await choose([...group, ["Back", "back"]]);
+      const choices = group.map(([label, value]): Item => [value !== "pro" ? label : account.renew ? "Renew Pro" : account.plan === "free" ? "Upgrade to Pro" : label, value]);
+      action = await choose([...choices, ["Back", "back"]]);
       if (action === "back") action = await choose(main);
     }
     if (!action) return null;
+    if (action === "pro" && (account.renew || account.plan === "pro")) action = "/settings/billing";
     if (action.startsWith("/")) {
       const url = APP_BASE_URL + action;
-      io.out(url);
-      await deps.openUrl(url).catch(() => false);
-      return null;
+      if (!await deps.openUrl(url).catch(() => false)) io.out(url);
+      else if (action === "/settings/billing") await ask("Press Enter to refresh your plan. ");
+      else if (action === "/settings/integrations") {
+        await ask("Press Enter after connecting GitHub to refresh repositories. ");
+        const saved = await credentialsForApi(ctx);
+        const updated = saved && await accountRepos(ctx, saved.key);
+        if (!updated) io.err("Couldn’t refresh repositories. Try again.");
+        else for (const repo of updated) {
+          if (repo.provider === "GitHub" && !account.repos?.some(r => r.id === repo.id)) io.out("Connected GitHub · " + safeText(repo.label));
+        }
+      }
+      return deps.persistentMenu ? ["menuBack"] : null;
+    }
+    if (action === "accountRepos") {
+      if (!account.repos) io.err("Couldn't load your repositories. Try again.");
+      else if (!account.repos.length) io.out("No repositories connected yet.");
+      else for (const repo of account.repos) io.out(repo.provider + " · " + safeText(repo.label));
+      return ["menuBack"];
     }
     if (action === "dates") {
       const from = (await ask("From (YYYY-MM-DD): ")).trim();
