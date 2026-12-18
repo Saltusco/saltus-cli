@@ -9,7 +9,7 @@ import { CredentialStore } from "../src/auth/store.js";
 import { run, type Io } from "../src/cli.js";
 import type { Deps } from "../src/deps.js";
 import { totalCommits, type WrappedUpload } from "../src/wrapped/payload.js";
-import { isVerified, noreplyParts, PROOF_MESSAGES, PROOFS_PATH } from "../src/wrapped/proofs.js";
+import { cardChanges, isVerified, noreplyParts, PROOF_MESSAGES, PROOFS_PATH } from "../src/wrapped/proofs.js";
 import { startFakeApi, type FakeApi, type RecordedRequest } from "./helpers/fakeApi.js";
 import { commit, createSandbox, git, initRepo, type Sandbox } from "./helpers/fixture.js";
 
@@ -143,7 +143,8 @@ describe("signed out: prove, preview, sign in, claim, upload", () => {
     expect(String(claims[0]?.headers.authorization)).toContain("Bearer ");
     expect(out).toContain("Commits         5 (+1 when you sign in with GitHub)");
     expect(out).toContain("4. Sign in with GitHub (also counts your 1 noreply commit)");
-    expect(out).toContain("Your linked GitHub account confirmed 1 more commit");
+    expect(out).toContain("Your card: 6 commits (the preview showed 5).");
+    expect(out).toContain("  + 1 from your GitHub noreply address, confirmed by your linked GitHub");
     expect(uploads().map(totalCommits)).toEqual([6]); // + the noreply commit (other form of the same GitHub account)
   });
 
@@ -151,7 +152,7 @@ describe("signed out: prove, preview, sign in, claim, upload", () => {
     api.routes.set("GET /api/v1/cli/emails", { status: 200, body: { ...emailsRoute([WORK]).body, github: { id: 123, login: null } } });
     const { code, out } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
     expect(code).toBe(0);
-    expect(out).toContain("Your linked GitHub account confirmed 1 more commit");
+    expect(out).toContain("  + 1 from your GitHub noreply address, confirmed by your linked GitHub");
     expect(uploads().map(totalCommits)).toEqual([6]);
   });
 
@@ -159,7 +160,7 @@ describe("signed out: prove, preview, sign in, claim, upload", () => {
     api.routes.set("GET /api/v1/cli/emails", { status: 200, body: { ...emailsRoute([WORK]).body, github: { id: 999, login: "ada" } } });
     const { code, out } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
     expect(code).toBe(0);
-    expect(out).toContain("isn't counted");
+    expect(out).toContain("1 from your GitHub noreply address not counted");
     expect(uploads().map(totalCommits)).toEqual([5]);
   });
 
@@ -182,8 +183,24 @@ describe("signed out: prove, preview, sign in, claim, upload", () => {
     api.routes.set("GET /api/v1/cli/emails", emailsRoute([WORK]));
     const { code, out } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
     expect(code).toBe(0);
-    expect(out).toContain("1 commit from your GitHub noreply address isn't counted");
+    expect(out).toContain("Your card: 5 commits, the same as the preview.");
+    expect(out).toContain("  1 from your GitHub noreply address not counted: this Saltus account isn't linked to that GitHub.");
     expect(uploads().map(totalCommits)).toEqual([5]);
+  });
+
+  it("one email taken while noreply joins: says exactly what moved, never a vague loss", async () => {
+    // Preview: WORK 3 + ME 2 = 5. Card: ME is taken (-2), the noreply joins (+1): WORK 3 + noreply 1 = 4.
+    git(repo, ["config", "user.email", WORK]);
+    api.routes.set(`POST ${PROOFS_PATH}/claim`, { status: 200, body: { claimed: [WORK], already: [], conflicts: [ME], over_limit: [] } });
+    api.routes.set("GET /api/v1/cli/me", { status: 200, body: { ...ME_BODY, email: "other@example.com" } });
+    api.routes.set("GET /api/v1/cli/emails", { status: 200, body: { emails: [{ email: WORK, verified: true, source: "commit_email" }], github: { id: 123, login: null } } });
+    const { code, out, err } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
+    expect(code).toBe(0);
+    expect(out).toContain("Your card: 4 commits (the preview showed 5).");
+    expect(out).toContain(`  - 2 from ${ME}: already verified on another Saltus account`);
+    expect(out).toContain("  + 1 from your GitHub noreply address, confirmed by your linked GitHub");
+    expect(out + err).not.toContain("aren't counted (see above)");
+    expect(uploads().map(totalCommits)).toEqual([4]);
   });
 
   it("a skipped email never counts, in the preview or the card", async () => {
@@ -198,10 +215,10 @@ describe("signed out: prove, preview, sign in, claim, upload", () => {
   it("an email taken by another account is dropped and reported, and the card is recounted", async () => {
     api.routes.set(`POST ${PROOFS_PATH}/claim`, { status: 200, body: { claimed: [], already: [ME], conflicts: [WORK], over_limit: [] } });
     api.routes.set("GET /api/v1/cli/emails", emailsRoute([]));
-    const { code, out, err } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
+    const { code, out } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
     expect(code).toBe(0);
-    expect(err).toContain(PROOF_MESSAGES.taken(WORK));
-    expect(out).toContain("aren't counted");
+    expect(out).toContain("Your card: 2 commits (the preview showed 5).");
+    expect(out).toContain(`  - 3 from ${WORK}: already verified on another Saltus account`);
     expect(uploads().map(totalCommits)).toEqual([2]);
   });
 
@@ -241,6 +258,26 @@ describe("signed in, and older servers", () => {
     expect(out).toMatch(/Commits\s+6\n/); // old behaviour: every ticked email in the preview
     expect(err).toContain("Only verified commit emails count");
     expect(uploads().map(totalCommits)).toEqual([2]);
+  });
+});
+
+describe("what changed between preview and card", () => {
+  const rep = (email: string, n: number): string[] => Array<string>(n).fill(email);
+  it("same total: says so, and lists both moves", () => {
+    const preview = [...rep("saltusco01@gmail.com", 392), ...rep("maroelias001@gmail.com", 29)];
+    const card = [...rep("saltusco01@gmail.com", 392), ...rep("205373395+saltusco@users.noreply.github.com", 29)];
+    expect(cardChanges(preview, card, { conflicts: ["maroelias001@gmail.com"], overLimit: [] }, 29)).toEqual([
+      "Your card: 421 commits, the same as the preview.",
+      "  - 29 from maroelias001@gmail.com: already verified on another Saltus account",
+      "  + 29 from your GitHub noreply address, confirmed by your linked GitHub",
+    ]);
+  });
+  it("nothing changed: nothing printed", () => {
+    expect(cardChanges(rep("a@x.dev", 3), rep("a@x.dev", 3), { conflicts: [], overLimit: [] }, 0)).toEqual([]);
+  });
+  it("over the 10-email limit gets its own reason", () => {
+    expect(cardChanges([...rep("a@x.dev", 2), "b@x.dev"], rep("a@x.dev", 2), { conflicts: [], overLimit: ["b@x.dev"] }, 0)[1])
+      .toBe("  - 1 from b@x.dev: not added, your account already has 10 verified commit emails");
   });
 });
 

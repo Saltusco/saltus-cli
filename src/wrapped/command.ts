@@ -20,7 +20,7 @@ import { WRAPPED_YEAR } from "./allowlist.js";
 import { countAuthors, EMAIL_PATTERN, isBot, parseSelection, parseToggleAnswer, pickerQuestion, type AuthorCount } from "./authors.js";
 import { buildUpload, totalCommits } from "./payload.js";
 import { formatTeaser, plural } from "./summary.js";
-import { claimProofs, githubFrom, isVerified, PROOF_MESSAGES, proveEmails, verifiedFrom, type GithubAccount, type Proofs } from "./proofs.js";
+import { cardChanges, claimProofs, githubFrom, isVerified, proveEmails, verifiedFrom, type ClaimResult, type GithubAccount, type Proofs } from "./proofs.js";
 import { deleteFlow, uploadFlow, type Session } from "./upload.js";
 
 export { WRAPPED_YEAR };
@@ -284,11 +284,8 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
   // After sign-in: claim this run's proofs, then count only emails the
   // account has verified. Author addresses never go into the card request.
   return uploadFlow(s, async key => {
-    if (proofs?.session) {
-      const claim = await claimProofs({ io, api: s.ctx.api, signal: s.signal }, key, proofs.session);
-      for (const email of claim.conflicts) io.err(PROOF_MESSAGES.taken(email));
-      for (const email of claim.overLimit) io.err(PROOF_MESSAGES.overLimit(email));
-    }
+    let claim: ClaimResult = { conflicts: [], overLimit: [] };
+    if (proofs?.session) claim = await claimProofs({ io, api: s.ctx.api, signal: s.signal }, key, proofs.session);
     const me = await fetchMe(s.ctx, key, s.signal);
     if (me.kind !== "ok") {
       io.err("Could not confirm your Saltus account. Nothing uploaded. Check saltus whoami and retry.");
@@ -323,12 +320,7 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
       }
       io.out("The upload preview below excludes unverified commits.");
     } else if (proofs) {
-      const github = proofs.github;
-      const noreplyCounted = eligible.filter(c => isVerified(c.authorEmail, github)).length;
-      if (noreplyCounted > 0) io.out(`Your linked GitHub account confirmed ${plural(noreplyCounted, "more commit")}; they're included below.`);
-      else if (pendingGithub > 0) io.out(`${plural(pendingGithub, "commit")} from your GitHub noreply address ${pendingGithub === 1 ? "isn't" : "aren't"} counted: this Saltus account isn't linked to that GitHub account. Connect GitHub at saltusco.com, then run saltus wrapped again.`);
-      if (eligible.length - noreplyCounted < counted.length) io.out("Some commits from the preview aren't counted (see above). The upload preview below shows what will be published.");
-      else if (eligible.length - noreplyCounted > counted.length) io.out(`Your account confirmed ${plural(eligible.length - noreplyCounted - counted.length, "more commit")}; they're included below.`);
+      for (const line of cardChanges(counted.map(c => c.authorEmail), eligible.map(c => c.authorEmail), claim, pendingGithub)) io.out(line);
     }
     return buildUpload(eligible, WRAPPED_YEAR);
   }, rerun);

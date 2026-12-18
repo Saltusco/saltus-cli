@@ -16,7 +16,7 @@ import { EMAIL_PATTERN } from "./authors.js";
 export const PROOFS_PATH = "/api/v1/cli/wrapped/proofs";
 
 export const PROOF_MESSAGES = {
-  intro: "Saltus counts only emails you can prove are yours, so your card matches this preview.",
+  intro: "Saltus counts only emails you can prove are yours.",
   sent: (email: string) => `We emailed a code to ${email}.`,
   ask: (email: string) => `Code for ${email} (Enter to skip, r to resend): `,
   proven: (email: string) => `  Confirmed: ${email}`,
@@ -26,10 +26,6 @@ export const PROOF_MESSAGES = {
   noreply: (email: string) =>
     `  ${email} is a GitHub noreply address, so it can't get a code. Its commits count if you sign in with GitHub when you publish.`,
   unavailable: "Email confirmation isn't available right now, so emails will be checked when you sign in instead.",
-  taken: (email: string) =>
-    `${email} is already verified on another Saltus account, so its commits aren't counted.`,
-  overLimit: (email: string) =>
-    `${email} wasn't added: an account can have at most 10 verified commit emails. Remove one at saltusco.com to add it.`,
 } as const;
 
 const CODE_PATTERN = /^\d{6}$/;
@@ -225,6 +221,56 @@ export async function proveEmails(
     }
   }
   return { proven, github, session: confirmed ? session : undefined, unavailable: false };
+}
+
+/**
+ * What changed between the preview and the card, one line per email, so a
+ * user sees exactly why each number moved (or that it didn't). Empty when
+ * nothing changed. `previewEmails`/`cardEmails` are the author email of each
+ * commit counted in the preview and in the card.
+ */
+export function cardChanges(
+  previewEmails: readonly string[],
+  cardEmails: readonly string[],
+  claim: ClaimResult,
+  pendingGithub: number,
+): string[] {
+  const tally = (list: readonly string[]): Map<string, number> => {
+    const m = new Map<string, number>();
+    for (const e of list) {
+      const key = isNoreply(e) ? "noreply" : e;
+      m.set(key, (m.get(key) ?? 0) + 1);
+    }
+    return m;
+  };
+  const before = tally(previewEmails);
+  const after = tally(cardEmails);
+  const lines: string[] = [];
+  for (const [email, n] of before) {
+    const lost = n - (after.get(email) ?? 0);
+    if (lost <= 0) continue;
+    const reason = claim.conflicts.includes(email) ? "already verified on another Saltus account"
+      : claim.overLimit.includes(email) ? "not added, your account already has 10 verified commit emails"
+      : "not verified on this account";
+    lines.push(`  - ${lost} from ${email}: ${reason}`);
+  }
+  for (const [email, n] of after) {
+    const gained = n - (before.get(email) ?? 0);
+    if (gained <= 0) continue;
+    lines.push(email === "noreply"
+      ? `  + ${gained} from your GitHub noreply address, confirmed by your linked GitHub`
+      : `  + ${gained} from ${email}, already verified on your account`);
+  }
+  const noreplyCounted = after.get("noreply") ?? 0;
+  if (pendingGithub > 0 && noreplyCounted === 0) {
+    lines.push(`  ${pendingGithub} from your GitHub noreply address not counted: this Saltus account isn't linked to that GitHub. Connect GitHub at saltusco.com, then run saltus wrapped again.`);
+  }
+  if (lines.length === 0) return [];
+  const total = cardEmails.length;
+  const head = total === previewEmails.length
+    ? `Your card: ${total.toLocaleString("en-US")} commits, the same as the preview.`
+    : `Your card: ${total.toLocaleString("en-US")} commits (the preview showed ${previewEmails.length.toLocaleString("en-US")}).`;
+  return [head, ...lines];
 }
 
 export interface ClaimResult {
