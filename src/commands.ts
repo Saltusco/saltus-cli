@@ -24,6 +24,12 @@ export const COMMANDS: readonly CommandInfo[] = [
     example: 'saltus login --name "Work laptop"',
   },
   {
+    name: "signup",
+    summary: "Create a free Saltus account (email, Google or GitHub) and sign in on this computer",
+    usage: ["saltus signup [--force] [--name <computer name>]"],
+    example: "saltus signup",
+  },
+  {
     name: "logout",
     summary: "Sign out of Saltus.",
     usage: ["saltus logout"],

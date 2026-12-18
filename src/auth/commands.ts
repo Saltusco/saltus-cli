@@ -164,13 +164,37 @@ export function login(ctx: AuthContext, args: readonly string[]): Promise<number
   }
   return withCancel(ctx, async signal => {
     if (!options.signup && !options.email && !options.provider && !args.includes("--device") && ctx.io.interactive) {
-      ctx.io.out("1. Sign in with email\n2. Sign in with Google\n3. Sign in with GitHub");
-      const choice = (await promptLogin(ctx, "Choose 1–3, or Enter to cancel: ", signal)).trim();
-      if (!["1", "2", "3"].includes(choice)) return 0;
+      ctx.io.out("1. Sign in with email\n2. Sign in with Google\n3. Sign in with GitHub\n4. Create a free account");
+      const choice = (await promptLogin(ctx, "Choose 1–4, or Enter to cancel: ", signal)).trim();
+      if (!["1", "2", "3", "4"].includes(choice)) return 0;
+      if (choice === "4") return signupMenu(ctx, options, signal);
       return loginFlow(ctx, { ...options, email: choice === "1", provider: choice === "2" ? "google" : choice === "3" ? "github" : undefined }, signal);
     }
     return loginFlow(ctx, options, signal);
   });
+}
+
+/** The new-account menu. Google and GitHub sign in if the account already exists, else create it. */
+async function signupMenu(ctx: AuthContext, options: LoginOptions, signal: AbortSignal): Promise<number> {
+  ctx.io.out("1. Create an account with email\n2. Continue with Google\n3. Continue with GitHub");
+  ctx.io.out("Google and GitHub sign you in if you already have an account.");
+  const choice = (await promptLogin(ctx, "Choose 1–3, or Enter to cancel: ", signal)).trim();
+  if (!["1", "2", "3"].includes(choice)) return 0;
+  return loginFlow(ctx, { ...options, signup: choice === "1", provider: choice === "2" ? "google" : choice === "3" ? "github" : undefined }, signal);
+}
+
+/** `saltus signup`: the new-account menu (interactive terminals only). */
+export function signup(ctx: AuthContext, args: readonly string[]): Promise<number> {
+  const options = parseLoginArgs(args.filter(a => a !== "--signup"));
+  if (!options || options.email || options.provider || args.includes("--device")) {
+    ctx.io.err("Usage: saltus signup [--force] [--name <computer name>]");
+    return Promise.resolve(1);
+  }
+  if (!ctx.io.interactive) {
+    ctx.io.err("Create your account in an interactive terminal: run saltus signup.");
+    return Promise.resolve(1);
+  }
+  return withCancel(ctx, signal => signupMenu(ctx, options, signal));
 }
 
 async function register(ctx: AuthContext, signal: AbortSignal): Promise<string | undefined> {

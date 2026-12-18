@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import { ApiClient } from "./api/client.js";
-import { credentialsForApi, login, logout, whoami, type AuthContext } from "./auth/commands.js";
+import { credentialsForApi, login, logout, signup, whoami, type AuthContext } from "./auth/commands.js";
 import { CredentialStore } from "./auth/store.js";
 import { COMMANDS, findCommand, type CommandInfo } from "./commands.js";
 import { resolveApiBase, type ApiBase } from "./config.js";
@@ -93,9 +93,9 @@ function apiBaseFor(deps: Deps): ApiBase {
  * `saltus login`. After a new login (not "Already logged in"), offers to turn hourly sync back on,
  * for legacy servers that remove the schedule on logout.
  */
-async function loginCommand(ctx: AuthContext, args: readonly string[]): Promise<number> {
+async function loginCommand(ctx: AuthContext, args: readonly string[], run = login): Promise<number> {
   const before = (await credentialsForApi(ctx))?.key;
-  const code = await login(ctx, args);
+  const code = await run(ctx, args);
   if (code !== 0) return code;
   const after = await credentialsForApi(ctx);
   if (after && after.key !== before && !after.background_sync_available) {
@@ -191,6 +191,7 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   if (cmd.name === "pro") return openPro(auth());
   if (cmd.name === "wrapped") return wrappedCommand(auth(), after);
   if (cmd.name === "login") return loginCommand(auth(), after);
+  if (cmd.name === "signup") return loginCommand(auth(), after, signup);
   if (cmd.name === "request") return withSession(auth(), (session) => requestNote(session));
   if (cmd.name === "projects") return withSession(auth(), projectsCommand);
   if (cmd.name === "disconnect") return withSession(auth(), disconnect);

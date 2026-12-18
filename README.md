@@ -28,7 +28,7 @@ Tick your author emails and confirm each one with a code sent to that inbox (no 
 ### Keep a work journal
 
 ```sh
-saltus login --email
+saltus signup          # new here; already have an account? saltus login
 saltus connect git .
 saltus journal "Walked the support team through the new search filters"
 saltus preview
@@ -54,6 +54,7 @@ Review the history range before confirming the initial import. The preview comma
 | `saltus update` | Check npm for a newer version and print the command to update |
 | `saltus login [--force] [--name <name>]` | Log in to your Saltus account from this computer |
 | `saltus login --email\|--google\|--github` | Choose a sign-in method directly |
+| `saltus signup` | Create a free account with email, Google or GitHub |
 | `saltus login --signup` | Create a free account and verify your email in the terminal |
 | `saltus whoami` | Show which account you are signed in as |
 | `saltus logout` | Sign out of Saltus (approved background sync keeps running) |
@@ -82,7 +83,7 @@ Review the history range before confirming the initial import. The preview comma
 
 ## Logging in
 
-Choose email, Google or GitHub with `saltus login`. Email sign-in uses a six-digit code. Google and GitHub open the chosen provider in your browser and return to the waiting terminal on the same computer. Use `saltus login --device` for manual computer activation.
+New to Saltus? Run `saltus signup` and create an account with email, Google or GitHub (Google and GitHub sign you in if the account already exists). Already have one? Choose email, Google or GitHub with `saltus login`. Email sign-in uses a six-digit code. Google and GitHub open the chosen provider in your browser and return to the waiting terminal on the same computer. Use `saltus login --device` for manual computer activation.
 
 `saltus pro` lists benefits and prices, then offers to open pricing for guests or Billing for signed-in users. In the repository menu, Connect GitHub opens Integrations and Connect Local Git stays in your terminal.
 
