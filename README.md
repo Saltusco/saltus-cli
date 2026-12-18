@@ -23,7 +23,7 @@ Run `saltus` for the interactive menu, or start in a Git checkout with one of th
 saltus wrapped .
 ```
 
-Check the author addresses, review the local totals, then choose whether to publish. The CLI checks author addresses against your signed-in account before uploading. Your public totals may be lower if you selected other authors. This checks email matches only. Git author fields can be edited.
+Tick your author emails and confirm each one with a code sent to that inbox (no account needed). The preview counts only confirmed emails, so your public card matches it. Then choose whether to publish. GitHub noreply addresses count when you sign in with GitHub.
 
 ### Keep a work journal
 
@@ -50,17 +50,14 @@ Review the history range before confirming the initial import. The preview comma
 | Command | Description |
 | --- | --- |
 | `saltus help [command]` | Show help for the CLI or a single command |
-| `saltus login --email\|--google\|--github` | Choose a sign-in method directly |
-| `saltus projects` | Create projects, choose sources and manage reporting |
-| `saltus pro` | Compare plans and open pricing or billing |
-| `saltus disconnect` | Disconnect this computer and stop uploads |
-| `saltus notes --browse` | Browse all notes or filter by reporting period |
+| `saltus --version` | Show the CLI version |
+| `saltus update` | Check npm for a newer version and print the command to update |
 | `saltus login [--force] [--name <name>]` | Log in to your Saltus account from this computer |
+| `saltus login --email\|--google\|--github` | Choose a sign-in method directly |
 | `saltus login --signup` | Create a free account and verify your email in the terminal |
-| `saltus request` | Generate a note in the terminal for a date range |
-| `saltus logout` | Sign out of Saltus. |
 | `saltus whoami` | Show which account you are signed in as |
-| `saltus status` | Show account, repositories and sync status |
+| `saltus logout` | Sign out of Saltus (approved background sync keeps running) |
+| `saltus disconnect` | Disconnect this computer and stop uploads |
 | `saltus wrapped [folders...]` | Your 2026 in commits from local git, then (if you choose) your shareable Wrapped card |
 | `saltus wrapped --delete` | Delete your 2026 Wrapped card |
 | `saltus connect git [folders...]` | Connect repositories: pick repos and emails, choose today, 30, 90 or 365 days of history |
@@ -70,13 +67,16 @@ Review the history range before confirming the initial import. The preview comma
 | `saltus sync --schedule on\|off` | Sync every hour in the background (Task Scheduler, launchd, systemd or cron) |
 | `saltus pause` / `resume` | Pause or resume syncing |
 | `saltus private on\|off <repo>` | Private mode for a repository: only times and counts are sent, never commit messages |
+| `saltus status` | Show account, repositories and sync status |
 | `saltus journal "text"` / `list\|edit\|rm` | Write and manage journal entries while signed in, including offline |
+| `saltus projects` | Create projects, choose sources and manage reporting |
 | `saltus notes [--limit N]` | Your latest notes (default 10, at most 50), newest first, each with its link |
+| `saltus notes --browse` | Browse all notes or filter by reporting period |
+| `saltus request` | Generate a note in the terminal for a date range |
 | `saltus stats [--week\|--month\|--from D --to D]` | Commits, pull requests, active repos and streak (default: the last 7 days) |
 | `saltus tools` | Show your connected sources: GitHub, the CLI and the computers signed in |
+| `saltus pro` | Compare plans and open pricing or billing |
 | `saltus forget <repo>\|--all` | Delete the data the CLI has sent to Saltus (for one repository or everything), and its local settings |
-| `saltus update` | Check npm for a newer version and print the command to update |
-| `saltus --version` | Show the CLI version |
 
 `notes`, `stats` and `tools` say "Not available yet" when your account doesn't have that feature yet.
 
@@ -153,8 +153,9 @@ saltus wrapped ~/code ~/work   # scan both folders for repositories
 
 1. **Scan.** Use an absolute path or a path relative to your current directory. It reads commit metadata from local and remote-tracking branches with read-only git commands. Merge commits are skipped, and the same commit in two clones is counted once. A git worktree is counted as part of its main repository, not as a repository of its own (the same applies to `connect git`). Dates use each commit's author time in the author's own timezone.
 2. **Which commits are yours?** It lists the commit authors (bots such as dependabot, renovate and github-actions are hidden) with the emails it thinks are yours already ticked: your `git config user.email` (global and per repository) and, if you're logged in, your Saltus account email. Type numbers to tick or untick, then press Enter.
-3. **Teaser.** Your commits, longest streak, busiest hour, biggest day and top language, computed offline.
-4. **Your card (optional).** Say yes to "Get your full card?" and the CLI logs you in if needed, warns you if you already have a 2026 Wrapped (uploading replaces it), shows exactly what will be uploaded and asks again. After the upload it prints your persona and your share link (`https://product.saltusco.com/wrapped/…`), and offers to open it. If the upload replaced an earlier card, the link is opened with `?v=…` added, so your browser shows the new card rather than a cached copy.
+3. **Prove your emails.** For each ticked email that isn't already verified on your account, Saltus emails a 6-digit code to that address; type it to confirm (Enter skips the email, `r` sends a new code). This works before you have an account. GitHub noreply addresses can't receive mail: their commits count if you sign in with GitHub when you publish. An address that can't receive mail (such as `.local`) is skipped. Limits: 5 addresses per run, 1 minute between codes to the same address, 3 codes per address an hour.
+4. **Teaser.** Your commits, longest streak, busiest hour, biggest day and top language, from confirmed emails only.
+5. **Your card (optional).** Say yes to "Get your full card?" and the CLI logs you in (or creates your account) if needed. Your confirmed emails become verified commit emails on your account. An address already verified by another Saltus account is not counted and you're told so; if anything changes, the upload preview shows the final numbers before you agree. The CLI also warns you if you already have a 2026 Wrapped (uploading replaces it), shows exactly what will be uploaded and asks again. After the upload it prints your persona and your share link (`https://product.saltusco.com/wrapped/…`), and offers to open it. If the upload replaced an earlier card, the link is opened with `?v=…` added, so your browser shows the new card rather than a cached copy.
 
 **What is uploaded:** commits per day and per hour of the week, the number of repositories, lines added and removed (lock files, minified files and `node_modules/`, `dist/`, `build/`, `out/`, `vendor/`, `.next/`, `coverage/` don't count), how many changed files were in each language (from a fixed list; Markdown, JSON, YAML and TOML aren't counted) and up to three words from your commit subjects, only from a fixed list of neutral developer words, such as "fix" or "login".
 
@@ -166,7 +167,7 @@ Without a terminal (for example in a script), pass the folders and your email, a
 saltus wrapped ~/code --email you@example.com --email you@work.example --yes
 ```
 
-In noninteractive mode, omitting `--yes` shows the teaser and uploads nothing. With `--yes`, sign in first and use only verified email addresses. `--yes` never opens a browser.
+In noninteractive mode, omitting `--yes` shows the teaser and uploads nothing. With `--yes`, sign in first. Whenever you pass `--email`, no codes are sent: only addresses already verified on your account count. `--yes` never opens a browser.
 
 To delete your card (the share link stops working):
 
@@ -178,7 +179,7 @@ saltus wrapped --delete        # asks first; add --yes to skip the question
 
 **Login:** your chosen sign-in details and the computer name (your hostname unless you pass `--name`) and the CLI version. Every request also sends the CLI version in its User-Agent.
 
-**Wrapped:** activity totals, language counts and up to three allowlisted words, when you confirm the upload (see [Saltus Wrapped](#saltus-wrapped)).
+**Wrapped:** each email you ask to confirm, so Saltus can send it a code; then activity totals, language counts and up to three allowlisted words, when you confirm the upload (see [Saltus Wrapped](#saltus-wrapped)).
 
 **Commit sync, per commit:** its SHA, author time with timezone offset, your (verified) author email, how many files and lines changed, file-extension counts (for example `.ts: 3`), co-author emails from `Co-authored-by:` lines and, unless the repo is in private mode, its full message, subject and body (up to 2,000 characters). Commit messages are used to write your notes.
 

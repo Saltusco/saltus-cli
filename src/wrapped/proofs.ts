@@ -1,0 +1,213 @@
+import { detailText, field, stringField, type ApiResponse } from "../api/client.js";
+import type { Io } from "../io.js";
+import { EMAIL_PATTERN } from "./authors.js";
+
+/**
+ * Wrapped: prove each ticked email BEFORE the preview, so the preview only
+ * counts commits the card will count. Works without an account: the server
+ * emails a 6-digit code and remembers the proof in a short-lived session.
+ * After sign-in the CLI claims the session, and the proven emails become
+ * verified commit emails on the account (same rules as the website: one
+ * verified owner per address, at most 10 per account).
+ *
+ * GitHub noreply addresses can't receive a code; they count once the GitHub
+ * account is linked (signing in with GitHub links it).
+ */
+export const PROOFS_PATH = "/api/v1/cli/wrapped/proofs";
+
+export const PROOF_MESSAGES = {
+  intro: "Saltus counts only emails you can prove are yours, so your card matches this preview.",
+  sent: (email: string) => `We emailed a code to ${email}.`,
+  ask: (email: string) => `Code for ${email} (Enter to skip, r to resend): `,
+  proven: (email: string) => `  Confirmed: ${email}`,
+  skipped: (email: string) => `  Skipped ${email}: its commits won't count.`,
+  wrong: "That code didn't work. Check the latest email and try again.",
+  locked: "Too many wrong codes for this address. Type r for a new code, or Enter to skip.",
+  noreply: (email: string) =>
+    `  ${email} is a GitHub noreply address, so it can't get a code. Its commits count if you sign in with GitHub when you publish.`,
+  unavailable: "Email confirmation isn't available right now, so emails will be checked when you sign in instead.",
+  taken: (email: string) =>
+    `${email} is already verified on another Saltus account, so its commits aren't counted.`,
+  overLimit: (email: string) =>
+    `${email} wasn't added: an account can have at most 10 verified commit emails. Remove one at saltusco.com to add it.`,
+} as const;
+
+const CODE_PATTERN = /^\d{6}$/;
+const SESSION_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+export interface ProofApi {
+  request(method: "GET" | "POST", path: string, options: { key?: string; body?: unknown; signal?: AbortSignal }): Promise<ApiResponse>;
+}
+
+export interface ProofContext {
+  readonly io: Io;
+  readonly api: ProofApi;
+  readonly signal: AbortSignal;
+  readonly ask: (question: string) => Promise<string>;
+}
+
+export interface Proofs {
+  /** Emails proven by a code in this run, or already verified on the signed-in account. */
+  readonly proven: Set<string>;
+  /** GitHub noreply addresses that count only after a GitHub sign-in. */
+  readonly github: Set<string>;
+  /** The proof session to claim after sign-in (undefined if no code was confirmed). */
+  readonly session: string | undefined;
+  /** True when the server has no proof endpoints: fall back to checking at sign-in. */
+  readonly unavailable: boolean;
+}
+
+/** A GitHub noreply address (name@users.noreply.github.com or 123+name@…). */
+export function isNoreply(email: string): boolean {
+  return email.toLowerCase().endsWith("@users.noreply.github.com");
+}
+
+/** The login (and id, if present) a noreply address stands for; null for other addresses. */
+export function noreplyParts(email: string): { id: string | null; login: string } | null {
+  const m = /^(?:(\d+)\+)?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)@users\.noreply\.github\.com$/i.exec(email.trim());
+  if (!m || !m[2]) return null;
+  return { id: m[1] ?? null, login: m[2].toLowerCase() };
+}
+
+/**
+ * True when `email` is one of `verified`. A noreply address also matches the
+ * other form of the same GitHub account ("123+ada@…" and "ada@…"), because
+ * Saltus lists only one form but commits may use either.
+ */
+export function isVerified(email: string, verified: ReadonlySet<string>): boolean {
+  const lc = email.toLowerCase();
+  if (verified.has(lc)) return true;
+  const mine = noreplyParts(lc);
+  if (!mine) return false;
+  for (const v of verified) {
+    const other = noreplyParts(v);
+    if (!other) continue;
+    if (mine.id && other.id) {
+      if (mine.id === other.id) return true;
+    } else if (mine.login === other.login) return true;
+  }
+  return false;
+}
+
+/** The account's verified emails from GET /api/v1/cli/emails, or null if it couldn't be read. */
+export function verifiedFrom(res: ApiResponse): Set<string> | null {
+  if (res.status !== 200) return null;
+  const list = field(res.data, "emails");
+  if (!Array.isArray(list)) return null;
+  const out = new Set<string>();
+  for (const entry of list) {
+    const email = stringField(entry, "email");
+    if (email && field(entry, "verified") === true) out.add(email.toLowerCase());
+  }
+  return out;
+}
+
+function detail(res: ApiResponse): string {
+  return detailText(res.data) || `Saltus answered ${res.status}.`;
+}
+
+type Sent = { kind: "sent"; session: string } | { kind: "proven"; session: string } | { kind: "skip"; message: string } | { kind: "unavailable" };
+
+async function send(c: ProofContext, email: string, session: string | undefined): Promise<Sent> {
+  const res = await c.api.request("POST", `${PROOFS_PATH}/start`, {
+    body: session ? { email, session } : { email },
+    signal: c.signal,
+  });
+  if (res.status === 404 || res.status === 503) return { kind: "unavailable" };
+  if (res.status !== 200) return { kind: "skip", message: detail(res) };
+  const token = stringField(res.data, "session") ?? "";
+  if (!SESSION_PATTERN.test(token)) return { kind: "unavailable" };
+  return stringField(res.data, "status") === "verified" ? { kind: "proven", session: token } : { kind: "sent", session: token };
+}
+
+/**
+ * Proves each ticked email that isn't verified yet: one code each, typed here.
+ * `alreadyVerified` is the signed-in account's verified list (empty when signed out).
+ */
+export async function proveEmails(c: ProofContext, ticked: readonly string[], alreadyVerified: ReadonlySet<string>): Promise<Proofs> {
+  const proven = new Set<string>();
+  const github = new Set<string>();
+  let session: string | undefined;
+  let confirmed = false;
+  const todo: string[] = [];
+  for (const raw of ticked) {
+    const email = raw.toLowerCase();
+    if (isVerified(email, alreadyVerified)) proven.add(email);
+    else if (isNoreply(email)) github.add(email);
+    else if (EMAIL_PATTERN.test(email)) todo.push(email);
+  }
+  if (todo.length === 0 && github.size === 0) return { proven, github, session, unavailable: false };
+
+  c.io.out("");
+  c.io.out(PROOF_MESSAGES.intro);
+  for (const email of github) c.io.out(PROOF_MESSAGES.noreply(email));
+
+  for (const email of todo) {
+    let sent = await send(c, email, session);
+    if (sent.kind === "unavailable") {
+      c.io.err(PROOF_MESSAGES.unavailable);
+      for (const e of todo) proven.add(e);
+      return { proven, github, session: confirmed ? session : undefined, unavailable: true };
+    }
+    if (sent.kind === "skip") {
+      c.io.err(`  ${email}: ${sent.message}`);
+      c.io.out(PROOF_MESSAGES.skipped(email));
+      continue;
+    }
+    session = sent.session;
+    if (sent.kind === "proven") {
+      proven.add(email);
+      confirmed = true;
+      c.io.out(PROOF_MESSAGES.proven(email));
+      continue;
+    }
+    c.io.out(PROOF_MESSAGES.sent(email));
+    for (;;) {
+      const answer = (await c.ask(PROOF_MESSAGES.ask(email))).trim().toLowerCase();
+      if (answer === "") {
+        c.io.out(PROOF_MESSAGES.skipped(email));
+        break;
+      }
+      if (answer === "r") {
+        sent = await send(c, email, session);
+        if (sent.kind === "sent") c.io.out(PROOF_MESSAGES.sent(email));
+        else if (sent.kind === "proven") { proven.add(email); confirmed = true; c.io.out(PROOF_MESSAGES.proven(email)); break; }
+        else if (sent.kind === "skip") c.io.err(sent.message);
+        else c.io.err(PROOF_MESSAGES.unavailable);
+        continue;
+      }
+      const code = answer.replace(/\s+/g, "");
+      if (!CODE_PATTERN.test(code)) {
+        c.io.err("Enter the 6-digit code from the email.");
+        continue;
+      }
+      const res = await c.api.request("POST", `${PROOFS_PATH}/confirm`, { body: { session, email, code }, signal: c.signal });
+      if (res.status === 200 && field(res.data, "verified") === true) {
+        proven.add(email);
+        confirmed = true;
+        c.io.out(PROOF_MESSAGES.proven(email));
+        break;
+      }
+      if (res.status === 429) c.io.err(PROOF_MESSAGES.locked);
+      else if (res.status === 400) c.io.err(PROOF_MESSAGES.wrong);
+      else c.io.err(detail(res));
+    }
+  }
+  return { proven, github, session: confirmed ? session : undefined, unavailable: false };
+}
+
+export interface ClaimResult {
+  readonly conflicts: readonly string[];
+  readonly overLimit: readonly string[];
+}
+
+/** After sign-in: attach the session's proven emails to the account. Never throws on a refusal. */
+export async function claimProofs(c: Omit<ProofContext, "ask">, key: string, session: string): Promise<ClaimResult> {
+  const res = await c.api.request("POST", `${PROOFS_PATH}/claim`, { key, body: { session }, signal: c.signal });
+  if (res.status !== 200) return { conflicts: [], overLimit: [] };
+  const list = (name: string): string[] => {
+    const v = field(res.data, name);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((x) => x.toLowerCase()) : [];
+  };
+  return { conflicts: list("conflicts"), overLimit: list("over_limit") };
+}

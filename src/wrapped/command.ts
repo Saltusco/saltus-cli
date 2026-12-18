@@ -20,6 +20,7 @@ import { WRAPPED_YEAR } from "./allowlist.js";
 import { countAuthors, EMAIL_PATTERN, isBot, parseSelection, parseToggleAnswer, pickerQuestion, type AuthorCount } from "./authors.js";
 import { buildUpload, totalCommits } from "./payload.js";
 import { formatTeaser, plural } from "./summary.js";
+import { claimProofs, isVerified, PROOF_MESSAGES, proveEmails, verifiedFrom, type Proofs } from "./proofs.js";
 import { deleteFlow, uploadFlow, type Session } from "./upload.js";
 
 export { WRAPPED_YEAR };
@@ -233,14 +234,28 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
   }
   const mine = new Set(emails);
   const commits = scanned.filter((c) => mine.has(c.authorEmail));
-  const upload = buildUpload(commits, WRAPPED_YEAR);
+
+  // Prove the ticked emails before the preview (interactive runs only), so
+  // the preview counts exactly what the card will count.
+  let proofs: Proofs | null = null;
+  if (args.emails.length === 0) proofs = await proveTicked(ask, s, emails);
+  const counted = proofs && !proofs.unavailable ? commits.filter((c) => isVerified(c.authorEmail, proofs.proven)) : commits;
+  const upload = buildUpload(counted, WRAPPED_YEAR);
 
   io.out("");
   if (totalCommits(upload) === 0) {
-    io.out(`No commits from you in ${WRAPPED_YEAR} in those repositories.`);
-    return 0;
+    if (proofs && proofs.github.size > 0 && commits.length > 0) {
+      io.out("Your commits use a GitHub noreply address, so the preview is empty for now. Sign in with GitHub when you publish to count them.");
+    } else if (proofs && commits.length > 0) {
+      io.out("None of your emails were confirmed, so there's nothing to count yet. Run saltus wrapped again to try again.");
+      return 0;
+    } else {
+      io.out(`No commits from you in ${WRAPPED_YEAR} in those repositories.`);
+      return 0;
+    }
+  } else {
+    io.out(formatTeaser(upload));
   }
-  io.out(formatTeaser(upload));
   if (repos.some((r) => r.shallow)) io.out("  Note: some repositories are shallow clones, so their history is incomplete.");
 
   const rerun = [
@@ -249,6 +264,7 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
     ...emails.map((e) => `--email ${quote(e)}`),
     "--yes",
   ].join(" ");
+  let finalEmails = emails;
   if (io.interactive && !s.yes) {
     s.onPublished = async owner => {
       if (!owner || (await credentialsForApi(s.ctx))?.account_id !== owner) return;
@@ -256,41 +272,77 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
       if (!await s.confirm("Start tracking these repositories? (y/N) ", false)) return;
       s.releaseInput?.();
       const { connectCommand } = await import("../sync/commands.js");
-      const result = await withSession(s.ctx, session => connectCommand(session, [], { repos, emails, owner }));
+      const result = await withSession(s.ctx, session => connectCommand(session, [], { repos, emails: finalEmails, owner }));
       if (result !== 0) io.err("Your card is ready. To finish setup, run saltus connect git.");
     };
   }
-  // Resolve identities after sign-in. Reuse the local scan and never put
-  // author addresses or unverified totals in the public card request.
+  // After sign-in: claim this run's proofs, then count only emails the
+  // account has verified. Author addresses never go into the card request.
   return uploadFlow(s, async key => {
+    if (proofs?.session) {
+      const claim = await claimProofs({ io, api: s.ctx.api, signal: s.signal }, key, proofs.session);
+      for (const email of claim.conflicts) io.err(PROOF_MESSAGES.taken(email));
+      for (const email of claim.overLimit) io.err(PROOF_MESSAGES.overLimit(email));
+    }
     const me = await fetchMe(s.ctx, key, s.signal);
     if (me.kind !== "ok") {
       io.err("Could not confirm your Saltus account. Nothing uploaded. Check saltus whoami and retry.");
       return null;
     }
-    const verified = new Set([me.me.email.trim().toLowerCase()]);
-    if (commits.every(c => verified.has(c.authorEmail))) return upload;
-    const result = await s.ctx.api.request("GET", PATHS.emails, { key, signal: s.signal });
-    if (result.status !== 200) {
-      io.err("Could not check your verified commit emails. Nothing uploaded. Please retry.");
-      return null;
-    }
-    const entries = (result.data as { emails?: unknown } | null)?.emails;
-    if (Array.isArray(entries)) {
-      for (const entry of entries) {
-        if (entry?.verified === true && typeof entry.email === "string") verified.add(entry.email.toLowerCase());
+    let verified: Set<string> | null = new Set([me.me.email.trim().toLowerCase()]);
+    // Every commit is from the account's own email: nothing else to check.
+    if (!commits.every(c => verified?.has(c.authorEmail))) {
+      verified = verifiedFrom(await s.ctx.api.request("GET", PATHS.emails, { key, signal: s.signal }));
+      if (!verified) {
+        io.err("Could not check your verified commit emails. Nothing uploaded. Please retry.");
+        return null;
       }
+      verified.add(me.me.email.trim().toLowerCase());
     }
-    const eligible = commits.filter(c => verified.has(c.authorEmail));
-    if (eligible.length === commits.length) return upload;
-    io.err("Only verified commit emails count toward a public card. Verify additional addresses in Saltus or connect GitHub for noreply addresses.");
-    if (!eligible.length || s.yes) {
-      io.err("Nothing uploaded. Rerun Wrapped with verified emails.");
+    const eligible = commits.filter(c => isVerified(c.authorEmail, verified));
+    finalEmails = emails.filter(e => isVerified(e, verified));
+    if (eligible.length === 0) {
+      io.err("None of these commits are from emails verified on your account. Nothing uploaded.");
+      io.err("Verify your commit emails with saltus wrapped, or connect GitHub for noreply addresses.");
       return null;
     }
-    io.out("The upload preview below excludes unverified commits.");
+    if ((!proofs || proofs.unavailable) && eligible.length !== commits.length) {
+      // --email/--yes runs and older servers: the emails must already be verified.
+      io.err("Only verified commit emails count toward a public card. Verify additional addresses in Saltus or connect GitHub for noreply addresses.");
+      if (s.yes) {
+        io.err("Nothing uploaded. Rerun Wrapped with verified emails.");
+        return null;
+      }
+      io.out("The upload preview below excludes unverified commits.");
+    } else if (eligible.length > counted.length) {
+      io.out(`Your account confirmed ${plural(eligible.length - counted.length, "more commit")}; they're included below.`);
+    } else if (eligible.length < counted.length) {
+      io.out("Some commits from the preview aren't counted (see above). The upload preview below shows what will be published.");
+    }
     return buildUpload(eligible, WRAPPED_YEAR);
   }, rerun);
+}
+
+/** Proves the ticked emails. Offline or on an older server, every ticked email is kept and checked at sign-in. */
+async function proveTicked(ask: Ask, s: Session, emails: readonly string[]): Promise<Proofs> {
+  const { io, api } = s.ctx;
+  try {
+    let already = new Set<string>();
+    const credentials = await credentialsForApi(s.ctx);
+    if (credentials) {
+      const me = await fetchMe(s.ctx, credentials.key, s.signal);
+      if (me.kind === "ok") already.add(me.me.email.trim().toLowerCase());
+      if (emails.some(e => !already.has(e.toLowerCase()))) {
+        const v = verifiedFrom(await api.request("GET", PATHS.emails, { key: credentials.key, signal: s.signal }));
+        if (v) already = new Set([...already, ...v]);
+      }
+    }
+    return await proveEmails({ io, api, signal: s.signal, ask }, emails, already);
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    io.err("Saltus can't be reached, so your emails will be checked when you publish.");
+    return { proven: new Set(emails), github: new Set(), session: undefined, unavailable: true };
+  }
 }
 
 function isAbort(error: unknown): boolean {
