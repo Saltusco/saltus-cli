@@ -20,7 +20,7 @@ import { WRAPPED_YEAR } from "./allowlist.js";
 import { countAuthors, EMAIL_PATTERN, isBot, parseSelection, parseToggleAnswer, pickerQuestion, type AuthorCount } from "./authors.js";
 import { buildUpload, totalCommits } from "./payload.js";
 import { formatTeaser, plural } from "./summary.js";
-import { claimProofs, isVerified, PROOF_MESSAGES, proveEmails, verifiedFrom, type Proofs } from "./proofs.js";
+import { claimProofs, githubFrom, isVerified, PROOF_MESSAGES, proveEmails, verifiedFrom, type GithubAccount, type Proofs } from "./proofs.js";
 import { deleteFlow, uploadFlow, type Session } from "./upload.js";
 
 export { WRAPPED_YEAR };
@@ -238,7 +238,7 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
   // Prove the ticked emails before the preview (interactive runs only), so
   // the preview counts exactly what the card will count.
   let proofs: Proofs | null = null;
-  if (args.emails.length === 0) proofs = await proveTicked(ask, s, emails);
+  if (io.interactive && !s.yes) proofs = await proveTicked(ask, s, emails);
   const counted = proofs && !proofs.unavailable ? commits.filter((c) => isVerified(c.authorEmail, proofs.proven)) : commits;
   const upload = buildUpload(counted, WRAPPED_YEAR);
   // Commits from GitHub noreply addresses: counted after a GitHub sign-in.
@@ -295,17 +295,20 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
       return null;
     }
     let verified: Set<string> | null = new Set([me.me.email.trim().toLowerCase()]);
+    let github: GithubAccount | null = null;
     // Every commit is from the account's own email: nothing else to check.
     if (!commits.every(c => verified?.has(c.authorEmail))) {
-      verified = verifiedFrom(await s.ctx.api.request("GET", PATHS.emails, { key, signal: s.signal }));
+      const res = await s.ctx.api.request("GET", PATHS.emails, { key, signal: s.signal });
+      verified = verifiedFrom(res);
+      github = githubFrom(res);
       if (!verified) {
         io.err("Could not check your verified commit emails. Nothing uploaded. Please retry.");
         return null;
       }
       verified.add(me.me.email.trim().toLowerCase());
     }
-    const eligible = commits.filter(c => isVerified(c.authorEmail, verified));
-    finalEmails = emails.filter(e => isVerified(e, verified));
+    const eligible = commits.filter(c => isVerified(c.authorEmail, verified, github));
+    finalEmails = emails.filter(e => isVerified(e, verified, github));
     if (eligible.length === 0) {
       io.err("None of these commits are from emails verified on your account. Nothing uploaded.");
       io.err("Verify your commit emails with saltus wrapped, or connect GitHub for noreply addresses.");
@@ -336,16 +339,19 @@ async function proveTicked(ask: Ask, s: Session, emails: readonly string[]): Pro
   const { io, api } = s.ctx;
   try {
     let already = new Set<string>();
+    let linked: GithubAccount | null = null;
     const credentials = await credentialsForApi(s.ctx);
     if (credentials) {
       const me = await fetchMe(s.ctx, credentials.key, s.signal);
       if (me.kind === "ok") already.add(me.me.email.trim().toLowerCase());
       if (emails.some(e => !already.has(e.toLowerCase()))) {
-        const v = verifiedFrom(await api.request("GET", PATHS.emails, { key: credentials.key, signal: s.signal }));
+        const res = await api.request("GET", PATHS.emails, { key: credentials.key, signal: s.signal });
+        const v = verifiedFrom(res);
         if (v) already = new Set([...already, ...v]);
+        linked = githubFrom(res);
       }
     }
-    return await proveEmails({ io, api, signal: s.signal, ask }, emails, already);
+    return await proveEmails({ io, api, signal: s.signal, ask }, emails, already, linked);
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
     io.err("Saltus can't be reached, so your emails will be checked when you publish.");

@@ -74,11 +74,18 @@ export function noreplyParts(email: string): { id: string | null; login: string 
  * other form of the same GitHub account ("123+ada@…" and "ada@…"), because
  * Saltus lists only one form but commits may use either.
  */
-export function isVerified(email: string, verified: ReadonlySet<string>): boolean {
+export function isVerified(email: string, verified: ReadonlySet<string>, github?: GithubAccount | null): boolean {
   const lc = email.toLowerCase();
   if (verified.has(lc)) return true;
   const mine = noreplyParts(lc);
   if (!mine) return false;
+  // The account's linked GitHub, as the server matches it: by id when both
+  // ids are known, else by login.
+  if (github && (github.id !== null || github.login !== null)) {
+    if (mine.id !== null && github.id !== null) {
+      if (mine.id === github.id) return true;
+    } else if (github.login !== null && mine.login === github.login) return true;
+  }
   for (const v of verified) {
     const other = noreplyParts(v);
     if (!other) continue;
@@ -87,6 +94,25 @@ export function isVerified(email: string, verified: ReadonlySet<string>): boolea
     } else if (mine.login === other.login) return true;
   }
   return false;
+}
+
+/** The GitHub account linked to the Saltus account (from GET /api/v1/cli/emails). */
+export interface GithubAccount {
+  readonly id: string | null;
+  readonly login: string | null;
+}
+
+/** The linked GitHub account from GET /api/v1/cli/emails; null when none (or an older server). */
+export function githubFrom(res: ApiResponse): GithubAccount | null {
+  if (res.status !== 200) return null;
+  const g = field(res.data, "github");
+  if (typeof g !== "object" || g === null) return null;
+  const rawId = field(g, "id");
+  const id = typeof rawId === "number" && Number.isSafeInteger(rawId) && rawId > 0 ? String(rawId)
+    : typeof rawId === "string" && /^\d{1,20}$/.test(rawId) ? rawId : null;
+  const rawLogin = stringField(g, "login");
+  const login = rawLogin && /^[a-z0-9](?:[a-z0-9-]{0,38})$/i.test(rawLogin) ? rawLogin.toLowerCase() : null;
+  return id || login ? { id, login } : null;
 }
 
 /** The account's verified emails from GET /api/v1/cli/emails, or null if it couldn't be read. */
@@ -124,7 +150,12 @@ async function send(c: ProofContext, email: string, session: string | undefined)
  * Proves each ticked email that isn't verified yet: one code each, typed here.
  * `alreadyVerified` is the signed-in account's verified list (empty when signed out).
  */
-export async function proveEmails(c: ProofContext, ticked: readonly string[], alreadyVerified: ReadonlySet<string>): Promise<Proofs> {
+export async function proveEmails(
+  c: ProofContext,
+  ticked: readonly string[],
+  alreadyVerified: ReadonlySet<string>,
+  linked: GithubAccount | null = null,
+): Promise<Proofs> {
   const proven = new Set<string>();
   const github = new Set<string>();
   let session: string | undefined;
@@ -132,7 +163,7 @@ export async function proveEmails(c: ProofContext, ticked: readonly string[], al
   const todo: string[] = [];
   for (const raw of ticked) {
     const email = raw.toLowerCase();
-    if (isVerified(email, alreadyVerified)) proven.add(email);
+    if (isVerified(email, alreadyVerified, linked)) proven.add(email);
     else if (isNoreply(email)) github.add(email);
     else if (EMAIL_PATTERN.test(email)) todo.push(email);
   }

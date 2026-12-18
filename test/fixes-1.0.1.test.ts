@@ -6,6 +6,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { PROOF_MESSAGES } from "../src/wrapped/proofs.js";
 import { CredentialStore } from "../src/auth/store.js";
 import { run, type Io } from "../src/cli.js";
 import { APP_BASE_URL } from "../src/config.js";
@@ -203,7 +204,9 @@ describe("folder prompt: home default, ~, relative to the default", () => {
       ],
     );
     expect(r.code).toBe(0);
-    expect(r.err).toBe("");
+    // --email now asks for codes too; this fake server has no code endpoints,
+    // so the CLI says so once and falls back (approved test edit, 1.1.1).
+    expect(r.err).toBe(PROOF_MESSAGES.unavailable + "\n");
     expect(r.out).toContain("Found 1 repository:");
   });
 

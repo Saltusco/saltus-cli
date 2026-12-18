@@ -147,6 +147,37 @@ describe("signed out: prove, preview, sign in, claim, upload", () => {
     expect(uploads().map(totalCommits)).toEqual([6]); // + the noreply commit (other form of the same GitHub account)
   });
 
+  it("GitHub id known but no login stored (signed in with GitHub): the noreply still counts", async () => {
+    api.routes.set("GET /api/v1/cli/emails", { status: 200, body: { ...emailsRoute([WORK]).body, github: { id: 123, login: null } } });
+    const { code, out } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
+    expect(code).toBe(0);
+    expect(out).toContain("Your linked GitHub account confirmed 1 more commit");
+    expect(uploads().map(totalCommits)).toEqual([6]);
+  });
+
+  it("another GitHub id never matches, even with the same login", async () => {
+    api.routes.set("GET /api/v1/cli/emails", { status: 200, body: { ...emailsRoute([WORK]).body, github: { id: 999, login: "ada" } } });
+    const { code, out } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
+    expect(code).toBe(0);
+    expect(out).toContain("isn't counted");
+    expect(uploads().map(totalCommits)).toEqual([5]);
+  });
+
+  it("--email typed by hand also asks for codes", async () => {
+    let out = "";
+    const io: Io = { out: (t) => (out += t + "\n"), err: (t) => (out += t + "\n"), interactive: true, progress: () => undefined };
+    const answers = [GOOD, "n"]; // code for WORK, don't get the card
+    const code = await run(["wrapped", path.join(box.root, "code"), "--email", WORK], io, {
+      env: {}, configDir, testApiBaseUrl: api.url, hostname: () => "test-box", now: () => 0, sleep: () => Promise.resolve(),
+      openUrl: () => Promise.resolve(true), timeoutMs: 5_000,
+      ask: (q) => { questions.push(q); const a = answers.shift(); return a === undefined ? Promise.reject(new Error(q)) : Promise.resolve(a); },
+    });
+    expect(code).toBe(0);
+    expect(calls(`${PROOFS_PATH}/start`).map((r) => (r.body as { email: string }).email)).toEqual([WORK]);
+    expect(out).toContain(PROOF_MESSAGES.proven(WORK));
+    expect(out).toMatch(/Commits\s+3\b/);
+  });
+
   it("noreply commits stay out when the account isn't linked to that GitHub, and the user is told why", async () => {
     api.routes.set("GET /api/v1/cli/emails", emailsRoute([WORK]));
     const { code, out } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);

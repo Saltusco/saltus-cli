@@ -167,7 +167,7 @@ Without a terminal (for example in a script), pass the folders and your email, a
 saltus wrapped ~/code --email you@example.com --email you@work.example --yes
 ```
 
-In noninteractive mode, omitting `--yes` shows the teaser and uploads nothing. With `--yes`, sign in first. Whenever you pass `--email`, no codes are sent: only addresses already verified on your account count. `--yes` never opens a browser.
+In noninteractive mode, omitting `--yes` shows the teaser and uploads nothing. With `--yes`, sign in first: no codes are sent, so only addresses already verified on your account count. Interactive runs ask for codes whether you tick emails or pass `--email`. `--yes` never opens a browser.
 
 To delete your card (the share link stops working):
 
