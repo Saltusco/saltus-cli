@@ -30,6 +30,8 @@ export interface Session {
   ask?: (question: string) => Promise<string>;
   releaseInput?: () => void;
   onPublished?: (owner: string | undefined) => Promise<void>;
+  /** Commits from GitHub noreply addresses that count only after a GitHub sign-in. */
+  pendingGithub?: number;
   /** Asks a yes/no question; an empty answer means `defaultYes`. Only called when interactive. */
   readonly confirm: (question: string, defaultYes: boolean) => Promise<boolean>;
 }
@@ -89,7 +91,8 @@ export async function uploadFlow(s: Session, publicCard: (key: string) => Promis
       return 1;
     }
     io.out("Your full card is free. Choose how to continue.");
-    io.out("1. Create a free account here\n2. Sign in by email here\n3. Sign in with Google\n4. Sign in with GitHub");
+    const github = s.pendingGithub ? ` (also counts your ${plural(s.pendingGithub, "noreply commit")})` : "";
+    io.out(`1. Create a free account here\n2. Sign in by email here\n3. Sign in with Google\n4. Sign in with GitHub${github}`);
     const choice = (await s.ask("Choose 1–4, or press Enter to cancel: ")).trim();
     if (!["1","2","3","4"].includes(choice)) { io.out("Nothing uploaded."); return 0; }
     s.releaseInput?.();

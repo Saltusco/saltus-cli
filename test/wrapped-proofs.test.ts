@@ -131,7 +131,7 @@ describe("signed out: prove, preview, sign in, claim, upload", () => {
     expect(err).toContain(PROOF_MESSAGES.wrong);
     expect(out).toContain(PROOF_MESSAGES.proven(WORK));
     expect(out).toContain(PROOF_MESSAGES.proven(ME));
-    expect(out).toMatch(/Commits\s+5\n/); // preview: WORK 3 + ME 2, not OTHER, not NOREPLY yet
+    expect(out).toMatch(/Commits\s+5\b/); // preview: WORK 3 + ME 2, not OTHER, not NOREPLY yet
     // No code was ever requested for the noreply address.
     expect(calls(`${PROOFS_PATH}/start`).map((r) => (r.body as { email: string }).email)).toEqual([WORK, ME]);
     // The second start reused the first session.
@@ -141,8 +141,18 @@ describe("signed out: prove, preview, sign in, claim, upload", () => {
     expect(claims).toHaveLength(1);
     expect(claims[0]?.body).toEqual({ session: SESSION });
     expect(String(claims[0]?.headers.authorization)).toContain("Bearer ");
-    expect(out).toContain("confirmed 1 more commit");
+    expect(out).toContain("Commits         5 (+1 when you sign in with GitHub)");
+    expect(out).toContain("4. Sign in with GitHub (also counts your 1 noreply commit)");
+    expect(out).toContain("Your linked GitHub account confirmed 1 more commit");
     expect(uploads().map(totalCommits)).toEqual([6]); // + the noreply commit (other form of the same GitHub account)
+  });
+
+  it("noreply commits stay out when the account isn't linked to that GitHub, and the user is told why", async () => {
+    api.routes.set("GET /api/v1/cli/emails", emailsRoute([WORK]));
+    const { code, out } = await wrapped([...PICK, GOOD, GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
+    expect(code).toBe(0);
+    expect(out).toContain("1 commit from your GitHub noreply address isn't counted");
+    expect(uploads().map(totalCommits)).toEqual([5]);
   });
 
   it("a skipped email never counts, in the preview or the card", async () => {
@@ -150,7 +160,7 @@ describe("signed out: prove, preview, sign in, claim, upload", () => {
     const { code, out } = await wrapped([...PICK, "", GOOD, ...GOOGLE_UPLOAD_NO_OPEN]);
     expect(code).toBe(0);
     expect(out).toContain(PROOF_MESSAGES.skipped(WORK));
-    expect(out).toMatch(/Commits\s+2\n/);
+    expect(out).toMatch(/Commits\s+2\b/);
     expect(uploads().map(totalCommits)).toEqual([2]);
   });
 

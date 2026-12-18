@@ -67,9 +67,10 @@ function table(title: string, rows: readonly [string, string][]): string {
 }
 
 /** The offline teaser. */
-export function formatTeaser(u: WrappedUpload): string {
+export function formatTeaser(u: WrappedUpload, pendingGithub = 0): string {
   const s = summarize(u);
-  const rows: [string, string][] = [["Commits", n(s.totalCommits)]];
+  const pending = pendingGithub > 0 ? ` (+${n(pendingGithub)} when you sign in with GitHub)` : "";
+  const rows: [string, string][] = [["Commits", n(s.totalCommits) + pending]];
   if (s.longestStreak) {
     const k = s.longestStreak;
     rows.push(["Longest streak", k.days > 1 ? `${plural(k.days, "day")} (${k.start} to ${k.end})` : "1 day"]);

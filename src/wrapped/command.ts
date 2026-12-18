@@ -241,11 +241,16 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
   if (args.emails.length === 0) proofs = await proveTicked(ask, s, emails);
   const counted = proofs && !proofs.unavailable ? commits.filter((c) => isVerified(c.authorEmail, proofs.proven)) : commits;
   const upload = buildUpload(counted, WRAPPED_YEAR);
+  // Commits from GitHub noreply addresses: counted after a GitHub sign-in.
+  const pendingGithub = proofs && !proofs.unavailable
+    ? commits.filter((c) => !isVerified(c.authorEmail, proofs.proven) && isVerified(c.authorEmail, proofs.github)).length
+    : 0;
+  s.pendingGithub = pendingGithub;
 
   io.out("");
   if (totalCommits(upload) === 0) {
     if (proofs && proofs.github.size > 0 && commits.length > 0) {
-      io.out("Your commits use a GitHub noreply address, so the preview is empty for now. Sign in with GitHub when you publish to count them.");
+      io.out(`${plural(pendingGithub, "commit")} from your GitHub noreply address ${pendingGithub === 1 ? "counts" : "count"} when you sign in with GitHub.`);
     } else if (proofs && commits.length > 0) {
       io.out("None of your emails were confirmed, so there's nothing to count yet. Run saltus wrapped again to try again.");
       return 0;
@@ -254,7 +259,7 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
       return 0;
     }
   } else {
-    io.out(formatTeaser(upload));
+    io.out(formatTeaser(upload, pendingGithub));
   }
   if (repos.some((r) => r.shallow)) io.out("  Note: some repositories are shallow clones, so their history is incomplete.");
 
@@ -314,10 +319,13 @@ async function teaserAndUpload(ask: Ask, s: Session, args: WrappedArgs): Promise
         return null;
       }
       io.out("The upload preview below excludes unverified commits.");
-    } else if (eligible.length > counted.length) {
-      io.out(`Your account confirmed ${plural(eligible.length - counted.length, "more commit")}; they're included below.`);
-    } else if (eligible.length < counted.length) {
-      io.out("Some commits from the preview aren't counted (see above). The upload preview below shows what will be published.");
+    } else if (proofs) {
+      const github = proofs.github;
+      const noreplyCounted = eligible.filter(c => isVerified(c.authorEmail, github)).length;
+      if (noreplyCounted > 0) io.out(`Your linked GitHub account confirmed ${plural(noreplyCounted, "more commit")}; they're included below.`);
+      else if (pendingGithub > 0) io.out(`${plural(pendingGithub, "commit")} from your GitHub noreply address ${pendingGithub === 1 ? "isn't" : "aren't"} counted: this Saltus account isn't linked to that GitHub account. Connect GitHub at saltusco.com, then run saltus wrapped again.`);
+      if (eligible.length - noreplyCounted < counted.length) io.out("Some commits from the preview aren't counted (see above). The upload preview below shows what will be published.");
+      else if (eligible.length - noreplyCounted > counted.length) io.out(`Your account confirmed ${plural(eligible.length - noreplyCounted - counted.length, "more commit")}; they're included below.`);
     }
     return buildUpload(eligible, WRAPPED_YEAR);
   }, rerun);
