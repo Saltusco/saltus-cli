@@ -98,9 +98,16 @@ export async function requestNote(s: Session, project?: Project): Promise<number
     s.ctx.io.err("Check your date range.");
     return 1;
   }
+  // The words change with the reader. Enter keeps the tone the account already uses.
+  const reader = (await s.ask("Who will read it? 1. A client  2. Just me (Enter for your usual tone): ")).trim();
+  if (!["", "1", "2"].includes(reader)) {
+    s.ctx.io.err("Choose 1 or 2, or press Enter.");
+    return 1;
+  }
+  const tone = reader === "1" ? "formal" : reader === "2" ? "informal" : undefined;
   if (!await s.confirm("Use your note allowance for " + from + " to " + to + "? (y/N) ", false)) return 0;
   const result = await request<{ content: string; report_id: string }>(s, "projects/request", {
-    start_date: from, end_date: to, project_id: project?.id,
+    start_date: from, end_date: to, project_id: project?.id, tone,
   });
   if (!result) return 1;
   s.ctx.io.out(clean(result.content, 20000));

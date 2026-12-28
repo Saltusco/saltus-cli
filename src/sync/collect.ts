@@ -10,6 +10,17 @@ import type { Host, RepoState, SyncState } from "./state.js";
 
 /** Days of history imported when a repo is connected. */
 export const IMPORT_DAYS = 365;
+
+/**
+ * The first day of the longest import: 365 days back, or in January the start of last year, so a
+ * report on the year that just ended has all of it.
+ */
+export function longestImportStart(now: number): string {
+  const rolling = isoDay(now, 1 - IMPORT_DAYS);
+  const today = isoDay(now);
+  const lastYear = `${Number(today.slice(0, 4)) - 1}-01-01`;
+  return today.slice(5, 7) === "01" && lastYear < rolling ? lastYear : rolling;
+}
 export const FETCH_TIMEOUT_MS = 30_000;
 export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_EXTENSIONS = 30;

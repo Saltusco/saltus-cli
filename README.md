@@ -36,7 +36,7 @@ saltus sync
 saltus notes --browse
 ```
 
-Review the history range before confirming the initial import. The preview command shows pending changes for the next sync. Use `saltus request` in an interactive terminal to generate a note for a date range.
+Review the history range before confirming the initial import. The preview command shows pending changes for the next sync. Use `saltus request` in an interactive terminal to generate a note for a date range; it asks whether the note is for a client or just you, and sets the tone to match.
 
 ### Troubleshooting
 

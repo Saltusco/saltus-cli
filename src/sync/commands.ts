@@ -8,7 +8,7 @@ import { discoverRepos, readCommits, type Commit, type RepoInfo } from "../git/i
 import { countAuthors, EMAIL_PATTERN, isBot, parseSelection } from "../wrapped/authors.js";
 import { homeFolder, pickEmails, pretickedEmails } from "../wrapped/command.js";
 import { plural } from "../wrapped/summary.js";
-import { collectPending, detectHost, IMPORT_DAYS, isoDay, tryFetch, type RepoPending } from "./collect.js";
+import { collectPending, detectHost, IMPORT_DAYS, isoDay, longestImportStart, tryFetch, type RepoPending } from "./collect.js";
 import { applyServerRepos, markRemoved, parseServerRepos, printRemoved, reconcileRepos } from "./reconcile.js";
 import { installSchedule, METHOD_NAMES, missingPaths, readSchedule, removeSchedule, targetFrom } from "./schedule.js";
 import { noteSha256, pendingLines, registerRepo, reportSend, sendPending, totalPending } from "./engine.js";
@@ -102,7 +102,9 @@ export async function connectCommand(s: Session, argv: readonly string[], wrappe
   let days = IMPORT_DAYS;
   if (fresh.length && !wrapped) {
     io.out("How much history should Saltus import for new repositories?");
-    io.out("1. Last 30 days\n2. Last 90 days\n3. Last 365 days (recommended)\n4. From today onwards");
+    const longest = longestImportStart(deps.now());
+    const label = longest < isoDay(deps.now(), 1 - IMPORT_DAYS) ? `Since ${longest}` : "Last 365 days";
+    io.out(`1. Last 30 days\n2. Last 90 days\n3. ${label} (recommended)\n4. From today onwards`);
     for (;;) {
       const answer = (await s.ask("Choose 1–4 [3]: ")).trim() || "3";
       if (/^[1-4]$/.test(answer)) {
@@ -112,7 +114,7 @@ export async function connectCommand(s: Session, argv: readonly string[], wrappe
       io.err("Choose 1, 2, 3 or 4.");
     }
   }
-  const importFrom = isoDay(deps.now(), 1 - days);
+  const importFrom = days === IMPORT_DAYS ? longestImportStart(deps.now()) : isoDay(deps.now(), 1 - days);
   const added: RepoState[] = [];
   for (const repo of fresh) {
     const host = await detectHost(repo.path);
@@ -459,7 +461,7 @@ async function renameForUpload(s: Session, key: string, repo: RepoState, pending
 /** Picks commit emails and verifies the ones Saltus doesn't know yet. Returns the verified picks. */
 async function chooseEmails(s: Session, key: string, state: SyncState, picked: readonly RepoInfo[], selected?: string[]): Promise<string[] | null> {
   const { io, api, deps } = s.ctx;
-  const window = { start: isoDay(deps.now(), 1 - IMPORT_DAYS), end: isoDay(deps.now(), 2) };
+  const window = { start: longestImportStart(deps.now()), end: isoDay(deps.now(), 2) };
   const bySha = new Map<string, Commit>(); // a commit in two clones counts once
   for (const repo of state.repos) {
     try {
