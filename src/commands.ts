@@ -130,7 +130,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: "request",
     summary: "Write a report on your work for any period",
-    usage: ["saltus request"],
+    usage: ["saltus request", "saltus request --print   (show the whole report in the terminal)"],
     example: "saltus request",
   },
   {

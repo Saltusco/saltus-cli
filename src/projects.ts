@@ -87,7 +87,7 @@ export async function disconnect(s: Session): Promise<number> {
 }
 
 /** Asks which period the report covers. Nobody types a date unless they want exact ones. */
-async function reportDates(s: Session, now: number): Promise<[string, string] | null> {
+async function reportDates(s: Session, now: number): Promise<[string, string, string] | null> {
   const { io } = s.ctx;
   const today = localDay(now);
   const year = Number(today.slice(0, 4));
@@ -103,7 +103,7 @@ async function reportDates(s: Session, now: number): Promise<[string, string] | 
   io.out(`  ${choices.length + 1}. Custom`);
   const answer = (await s.ask(`Choose 1-${choices.length + 1}: `)).trim();
   const picked = /^[1-9]$/.test(answer) ? choices[Number(answer) - 1] : undefined;
-  if (picked) return [picked[1], picked[2]];
+  if (picked) return [picked[1], picked[2], picked[0]];
   if (answer !== String(choices.length + 1)) {
     io.err(`Choose a number from 1 to ${choices.length + 1}.`);
     return null;
@@ -114,10 +114,24 @@ async function reportDates(s: Session, now: number): Promise<[string, string] | 
     io.err("Check the dates. Write them as year-month-day, for example 2026-10-01.");
     return null;
   }
-  return [from, to];
+  return [from, to, `${from} to ${to}`];
 }
 
-export async function requestNote(s: Session, project?: Project): Promise<number> {
+/** The report's opening: its first paragraph without headings, at most 300 characters, cut at a word. */
+export function synopsis(content: string): string {
+  const first = content.split("\n").map((line) => clean(line, 20000)).find((line) => line && !line.startsWith("#")) ?? "";
+  const text = first.replace(/^[-*]\s+/, "").replace(/\*\*/g, "");
+  return text.length <= 300 ? text : text.slice(0, 300).replace(/\s+\S*$/, "") + "…";
+}
+
+/** The backend's 24-hour link if it sent a genuine one, else the ordinary page, which asks for sign-in. */
+function reportLink(result: { report_id: string; view_url?: unknown }): { url: string; open: boolean } {
+  const view = result.view_url;
+  if (typeof view === "string" && /^https:\/\/product\.saltusco\.com\/r\/[A-Za-z0-9_-]{43}$/.test(view)) return { url: view, open: true };
+  return { url: "https://product.saltusco.com/reports/" + encodeURIComponent(result.report_id), open: false };
+}
+
+export async function requestNote(s: Session, project?: Project, print = false): Promise<number> {
   if (!s.canAsk) {
     s.ctx.io.err("Run saltus request in an interactive terminal to choose dates and confirm generation.");
     return 1;
@@ -125,7 +139,7 @@ export async function requestNote(s: Session, project?: Project): Promise<number
   const now = s.ctx.deps.now();
   const range = await reportDates(s, now);
   if (!range) return 1;
-  const [from, to] = range;
+  const [from, to, label] = range;
   // The words change with the reader.
   s.ctx.io.out("");
   s.ctx.io.out("Who will read it?");
@@ -137,13 +151,32 @@ export async function requestNote(s: Session, project?: Project): Promise<number
   }
   const tone = reader === "1" ? "formal" : "informal";
   if (!await s.confirm("Write your report for " + from + " to " + to + "? On Free this uses this month's report. (y/N) ", false)) return 0;
-  const result = await request<{ content: string; report_id: string }>(s, "projects/request", {
+  const result = await request<{ content: string; report_id: string; view_url?: unknown }>(s, "projects/request", {
     start_date: from, end_date: to, project_id: project?.id, tone,
   });
   if (!result) return 1;
-  // Line by line, as `saltus notes` does: clean() would join the paragraphs and bullets.
-  for (const line of result.content.split("\n")) s.ctx.io.out(clean(line, 20000));
-  s.ctx.io.out("https://product.saltusco.com/reports/" + encodeURIComponent(result.report_id));
+  const { io, deps } = s.ctx;
+  const link = reportLink(result);
+  io.out("");
+  if (print) {
+    // Line by line, as `saltus notes` does: clean() would join the paragraphs and bullets.
+    for (const line of result.content.split("\n")) io.out(clean(line, 20000));
+    io.out("");
+    io.out("On the web: " + link.url);
+    return 0;
+  }
+  io.out(`Your report is ready: ${label}`);
+  io.out("");
+  io.out("Quick summary:");
+  io.out(synopsis(result.content));
+  io.out("");
+  io.out("This is only a short summary. Read the full report here:");
+  io.out(link.url);
+  io.out("");
+  io.out(link.open
+    ? "The link is private and works for 24 hours without signing in. Sign in there to download it as PDF or Word, or to share it."
+    : "Sign in there to read it, download it as PDF or Word, or share it.");
+  await deps.openUrl(link.url).catch(() => false);
   return 0;
 }
 

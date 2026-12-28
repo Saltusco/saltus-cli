@@ -192,7 +192,13 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   if (cmd.name === "wrapped") return wrappedCommand(auth(), after);
   if (cmd.name === "login") return loginCommand(auth(), after);
   if (cmd.name === "signup") return loginCommand(auth(), after, signup);
-  if (cmd.name === "request") return withSession(auth(), (session) => requestNote(session));
+  if (cmd.name === "request") {
+    if (after.some((a) => a !== "--print")) {
+      io.err("Usage: saltus request [--print]");
+      return 1;
+    }
+    return withSession(auth(), (session) => requestNote(session, undefined, after.length > 0));
+  }
   if (cmd.name === "projects") return withSession(auth(), projectsCommand);
   if (cmd.name === "disconnect") return withSession(auth(), disconnect);
   if (cmd.name === "logout") return logout(auth());

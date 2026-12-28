@@ -73,7 +73,7 @@ Review the history range before confirming the initial import. The preview comma
 | `saltus projects` | Create projects, choose sources and manage reporting |
 | `saltus notes [--limit N]` | Your latest notes (default 10, at most 50), newest first, each with its link |
 | `saltus notes --browse` | Browse all notes or filter by reporting period |
-| `saltus request` | Write a report on your work for any period, for a client or for yourself |
+| `saltus request [--print]` | Write a report on your work for any period, for a client or for yourself. Opens it in your browser; `--print` shows it all in the terminal |
 | `saltus stats [--week\|--month\|--from D --to D]` | Commits, pull requests, active repos and streak (default: the last 7 days) |
 | `saltus tools` | Show your connected sources: GitHub, the CLI and the computers signed in |
 | `saltus pro` | Compare plans and open pricing or billing |
