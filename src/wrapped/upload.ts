@@ -1,3 +1,4 @@
+import { INVITE_LINE } from "../invite.js";
 import { detailText, field, numberField, stringField, type ApiResponse } from "../api/client.js";
 import { credentialsForApi, httpProblem, loginFlow, MESSAGES, type AuthContext } from "../auth/commands.js";
 import { APP_BASE_URL } from "../config.js";
@@ -159,6 +160,10 @@ export async function uploadFlow(s: Session, publicCard: (key: string) => Promis
     io.out("");
     io.out("Your year is done. Your next one can write itself. Sign up for Saltus Pro to keep a weekly, monthly, quarterly and annual journal of your work, ready for 1:1s, performance reviews, client updates or just showing off.");
     io.out("Get Pro: https://saltusco.com/pricing");
+    if (signedInAtStart) {   // Someone who has only just joined isn't asked to invite people.
+      io.out("");
+      io.out(INVITE_LINE);
+    }
   }
   return 0;
 }

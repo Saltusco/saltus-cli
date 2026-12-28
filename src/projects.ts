@@ -1,3 +1,4 @@
+import { INVITE_LINE } from "./invite.js";
 import { randomUUID } from "node:crypto";
 import { credentialsForApi } from "./auth/commands.js";
 import { loadSyncCredential, syncCredentialStore } from "./auth/store.js";
@@ -170,6 +171,8 @@ export async function requestNote(s: Session, project?: Project, print = false):
     for (const line of result.content.split("\n")) io.out(clean(line, 20000));
     io.out("");
     io.out("On the web: " + link.url);
+    io.out("");
+    io.out(INVITE_LINE);
     return 0;
   }
   io.out(`Your report is ready: ${label}`);
@@ -183,6 +186,8 @@ export async function requestNote(s: Session, project?: Project, print = false):
   io.out(link.open
     ? "The link is private and works for 24 hours without signing in. Sign in there to download it as PDF or Word, or to share it."
     : "Sign in there to read it, download it as PDF or Word, or share it.");
+  io.out("");
+  io.out(INVITE_LINE);
   await deps.openUrl(link.url).catch(() => false);
   return 0;
 }

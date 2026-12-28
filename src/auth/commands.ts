@@ -8,6 +8,7 @@ import type { Deps } from "../deps.js";
 import { safeText, type Io } from "../io.js";
 import { removeSchedule, targetFrom } from "../sync/schedule.js";
 import { loadSyncCredential, maskKey, type CredentialStore, type Credentials } from "./store.js";
+import { inviteCode } from "../invite.js";
 import { StateStore } from "../sync/state.js";
 
 export interface AuthContext {
@@ -131,18 +132,22 @@ export interface LoginOptions {
   readonly signup?: boolean;
   readonly provider?: "google" | "github" | undefined;
   readonly name: string | undefined;
+  /** From `--invite`: credits the friend who shared it, if this creates an account. */
+  readonly invite?: string | undefined;
 }
 
 function parseLoginArgs(args: readonly string[]): LoginOptions | null {
   try {
     const { values } = parseArgs({
       args: [...args],
-      options: { google: { type: "boolean" }, github: { type: "boolean" }, device: { type: "boolean" }, email: { type: "boolean", default: false }, signup: { type: "boolean", default: false }, force: { type: "boolean", default: false }, name: { type: "string" } },
+      options: { google: { type: "boolean" }, github: { type: "boolean" }, device: { type: "boolean" }, email: { type: "boolean", default: false }, signup: { type: "boolean", default: false }, force: { type: "boolean", default: false }, name: { type: "string" }, invite: { type: "string" } },
       strict: true,
       allowPositionals: false,
     });
     if ([values.email, values.signup, values.github, values.google, values.device].filter(Boolean).length > 1) return null;
-    return { provider: values.google ? "google" : values.github ? "github" : undefined, force: values.force, name: values.name, email: values.email, signup: values.signup };
+    const invite = values.invite === undefined ? undefined : inviteCode(values.invite);
+    if (invite === null) return null;
+    return { invite, provider: values.google ? "google" : values.github ? "github" : undefined, force: values.force, name: values.name, email: values.email, signup: values.signup };
   } catch {
     return null;
   }
@@ -185,9 +190,15 @@ async function signupMenu(ctx: AuthContext, options: LoginOptions, signal: Abort
 
 /** `saltus signup`: the new-account menu (interactive terminals only). */
 export function signup(ctx: AuthContext, args: readonly string[]): Promise<number> {
+  const at = args.findIndex(a => a === "--invite" || a.startsWith("--invite="));
+  const given = at < 0 ? undefined : args[at]?.startsWith("--invite=") ? args[at].slice(9) : args[at + 1];
+  if (at >= 0 && inviteCode(given ?? "") === null) {
+    ctx.io.err("That invite code isn't right. Copy it again from your friend's invite page.");
+    return Promise.resolve(1);
+  }
   const options = parseLoginArgs(args.filter(a => a !== "--signup"));
   if (!options || options.email || options.provider || args.includes("--device")) {
-    ctx.io.err("Usage: saltus signup [--force] [--name <computer name>]");
+    ctx.io.err("Usage: saltus signup [--invite <code>] [--force] [--name <computer name>]");
     return Promise.resolve(1);
   }
   if (!ctx.io.interactive) {
@@ -197,7 +208,7 @@ export function signup(ctx: AuthContext, args: readonly string[]): Promise<numbe
   return withCancel(ctx, signal => signupMenu(ctx, options, signal));
 }
 
-async function register(ctx: AuthContext, signal: AbortSignal): Promise<string | undefined> {
+async function register(ctx: AuthContext, signal: AbortSignal, invite?: string): Promise<string | undefined> {
   const { api, io } = ctx;
   if (!io.interactive || (ctx.nonDefaultApi && !ctx.deps.testApiBaseUrl)) {
     io.err("Create your account in an interactive terminal using the default Saltus API.");
@@ -220,7 +231,7 @@ async function register(ctx: AuthContext, signal: AbortSignal): Promise<string |
   }
   const ok = await promptLogin(ctx, "Terms https://saltusco.com/terms · Privacy https://saltusco.com/privacy\nCreate account and sign in here? (y/N) ", signal);
   if (!/^y(es)?$/i.test(ok.trim())) return;
-  const created = await api.request("POST", "/api/v1/signup", {body:{email, fullname, username, password}, signal});
+  const created = await api.request("POST", "/api/v1/signup", {body:{email, fullname, username, password}, signal, invite});
   if (created.status !== 200 && created.status !== 201) {
     io.err(created.status === 429 ? MESSAGES.rateLimited : created.status === 404 || created.status >= 500 || !created.status ? "Signup is unavailable right now." :
       /username/i.test(detailText(created.data) ?? "") ? "Choose another username." :
@@ -279,7 +290,7 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
     }
   }
 
-  const signupToken = options.signup ? await register(ctx, signal) : undefined;
+  const signupToken = options.signup ? await register(ctx, signal, options.invite) : undefined;
   if (options.signup && !signupToken) return 1;
   const deviceName = (options.name ?? deps.hostname()).trim().slice(0, 100) || "Unnamed computer";
   let email: string | undefined;
@@ -288,7 +299,7 @@ export async function loginFlow(ctx: AuthContext, options: LoginOptions, signal:
     if (!email) return 0;
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { io.err("Enter a valid email address."); return 1; }
   }
-  const browser = options.provider ? await browserLogin(ctx, options.provider, signal) : undefined;
+  const browser = options.provider ? await browserLogin(ctx, options.provider, signal, options.invite) : undefined;
   if (options.provider && !browser) return 1;
   const start = browser ? { status: 200, data: { device_code: browser.ticket } } : await api.request("POST", email ? "/api/v1/cli/email/start" : PATHS.start, {
     body: { device_name: deviceName, client_version: ctx.version.slice(0, 40), email },

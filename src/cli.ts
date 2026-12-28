@@ -20,6 +20,7 @@ import { previewCommand, syncCommand } from "./sync/engine.js";
 import { journalCommand } from "./sync/journal.js";
 import { requireKey, withSession } from "./sync/session.js";
 import { projectsCommand, disconnect, requestNote } from "./projects.js";
+import { inviteCommand } from "./invite.js";
 import { openPro, runMenu } from "./menu.js";
 import { notifyAboutUpdate, updateCommand } from "./update.js";
 import { getVersion } from "./version.js";
@@ -150,7 +151,7 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
     return 0;
   }
 
-  if (first === "-v" || first === "--version") {
+  if (first === "-v" || first === "--version" || (first === "version" && rest.length === 0)) {
     io.out(getVersion());
     return 0;
   }
@@ -192,6 +193,7 @@ export async function run(argv: readonly string[], io: Io = defaultIo, overrides
   if (cmd.name === "wrapped") return wrappedCommand(auth(), after);
   if (cmd.name === "login") return loginCommand(auth(), after);
   if (cmd.name === "signup") return loginCommand(auth(), after, signup);
+  if (cmd.name === "invite") return withSession(auth(), inviteCommand);
   if (cmd.name === "request") {
     if (after.some((a) => a !== "--print")) {
       io.err("Usage: saltus request [--print]");

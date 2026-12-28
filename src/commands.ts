@@ -26,8 +26,14 @@ export const COMMANDS: readonly CommandInfo[] = [
   {
     name: "signup",
     summary: "Create a free Saltus account (email, Google or GitHub) and sign in on this computer",
-    usage: ["saltus signup [--force] [--name <computer name>]"],
+    usage: ["saltus signup [--invite <code>] [--force] [--name <computer name>]"],
     example: "saltus signup",
+  },
+  {
+    name: "invite",
+    summary: "Your invite link: get a free month of Pro when a friend buys their first plan",
+    usage: ["saltus invite"],
+    example: "saltus invite",
   },
   {
     name: "logout",

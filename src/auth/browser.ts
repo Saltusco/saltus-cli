@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { APP_BASE_URL } from "../config.js";
 import type { AuthContext } from "./commands.js";
 
-export async function browserLogin(ctx: AuthContext, provider: "google" | "github", signal: AbortSignal) {
+export async function browserLogin(ctx: AuthContext, provider: "google" | "github", signal: AbortSignal, invite?: string) {
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const state = randomBytes(32).toString("base64url");
@@ -33,7 +33,7 @@ export async function browserLogin(ctx: AuthContext, provider: "google" | "githu
         resolve(ticket);
       });
     });
-    const link = APP_BASE_URL + "/cli/signin#" + new URLSearchParams({provider, state, challenge, port: String(address.port)});
+    const link = APP_BASE_URL + "/cli/signin#" + new URLSearchParams({provider, state, challenge, port: String(address.port), ...(invite ? { ref: invite } : {})});
     ctx.io.out("Continue with " + (provider === "google" ? "Google" : "GitHub") + " in your browser. Press Ctrl+C to cancel.");
     if (!(await ctx.deps.openUrl(link).catch(() => false))) ctx.io.out("Open on this computer: " + link);
     const ticket = await received;

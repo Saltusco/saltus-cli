@@ -50,11 +50,13 @@ Review the history range before confirming the initial import. The preview comma
 | Command | Description |
 | --- | --- |
 | `saltus help [command]` | Show help for the CLI or a single command |
-| `saltus --version` | Show the CLI version |
+| `saltus version` | Show the CLI version |
 | `saltus update` | Check npm for a newer version and print the command to update |
 | `saltus login [--force] [--name <name>]` | Log in to your Saltus account from this computer |
 | `saltus login --email\|--google\|--github` | Choose a sign-in method directly |
 | `saltus signup` | Create a free account with email, Google or GitHub |
+| `saltus signup --invite <code>` | The same, crediting the friend who invited you |
+| `saltus invite` | Your invite link, and the free months of Pro it has earned |
 | `saltus login --signup` | Create a free account and verify your email in the terminal |
 | `saltus whoami` | Show which account you are signed in as |
 | `saltus logout` | Sign out of Saltus (approved background sync keeps running) |

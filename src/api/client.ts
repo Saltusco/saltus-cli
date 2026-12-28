@@ -57,6 +57,8 @@ export interface RequestOptions {
   readonly body?: unknown;
   /** Sent as a Bearer token, only ever to this client's own origin. */
   readonly key?: string;
+  /** An invite code, sent only when creating an account. */
+  readonly invite?: string | undefined;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
 }
@@ -86,6 +88,7 @@ export class ApiClient {
       "User-Agent": `saltus-cli/${this.version}`,
     };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    if (options.invite && path === "/api/v1/signup") headers["X-Saltus-Invite"] = options.invite;
     if (options.key !== undefined) {
       if (url.origin !== this.origin) throw new Error("Refusing to send credentials to another host.");
       headers.Authorization = `Bearer ${options.key}`;
