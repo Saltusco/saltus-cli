@@ -41,6 +41,13 @@ async function request<T>(s: Session, path: string, body?: unknown, patch = fals
     s.ctx.io.err((result.data as {detail?: string} | null)?.detail === "Model disabled in preview"
       ? "Note generation is disabled in this preview. No allowance was used."
       : "We couldn't generate your note right now. Please try again later.");
+  } else if (generating && result.status === 402) {
+    const detail = (result.data as {detail?: {historical?: boolean} | string} | null)?.detail;
+    const old = typeof detail === "object" && detail?.historical;
+    s.ctx.io.err(old
+      ? "Free reports cover the last 12 months, and this period starts earlier."
+      : "You've used this month's free report. You get another one next month.");
+    s.ctx.io.err((old ? "To get this one" : "To get another now") + ", use credits at https://product.saltusco.com/request or run saltus pro.");
   } else if (result.status === 402) s.ctx.io.err(path === "projects" && body
     ? "Your Free plan includes one project. Run saltus pro to upgrade for unlimited projects."
     : "This action exceeds your plan allowance. Run saltus pro to review your plan.");
