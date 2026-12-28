@@ -1,6 +1,6 @@
 {
   "name": "@saltusco/cli",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "The Saltus command-line interface.",
   "license": "MIT",
   "repository": {

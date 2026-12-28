@@ -6,7 +6,7 @@ import { longestImportStart } from "../src/sync/collect.js";
 import { startFakeApi } from "./helpers/fakeApi.js";
 import { createSandbox } from "./helpers/fixture.js";
 
-it("request sends the tone that fits the reader, and none when Enter is pressed", async () => {
+it("request sends the tone that fits the reader, and stops without a choice", async () => {
   const box = createSandbox();
   const key = ["slt", "cli", "sample"].join("_");
   const api = await startFakeApi({
@@ -17,14 +17,13 @@ it("request sends the tone that fits the reader, and none when Enter is pressed"
     const configDir = path.join(box.root, "cfg");
     await new CredentialStore(configDir).save({ key, key_prefix: key.slice(0, 12), api_base_url: api.url, created_at: "x" });
     const ask = (reader: string) => async (q: string) => {
-      if (q.startsWith("Start date")) return "2026-01-01";
-      if (q.startsWith("End date")) return "2026-12-28";
-      if (q.startsWith("Who will read it?")) return reader;
-      if (q.startsWith("Use your note allowance")) return "y";
+      if (q.startsWith("Choose 1-5")) return "4";
+      if (q.startsWith("Choose 1 or 2")) return reader;
+      if (q.startsWith("Write your report")) return "y";
       throw Error(q);
     };
     const sent = () => api.requests.filter((r) => r.path.endsWith("/projects/request"));
-    for (const [reader, tone] of [["1", "formal"], ["2", "informal"], ["", undefined]] as const) {
+    for (const [reader, tone] of [["1", "formal"], ["2", "informal"]] as const) {
       const code = await run(["request"], { interactive: true, out: () => {}, err: () => {} }, {
         configDir, testApiBaseUrl: api.url, homeDir: configDir, now: () => Date.parse("2026-12-28T12:00:00Z"), ask: ask(reader),
       });
@@ -32,9 +31,11 @@ it("request sends the tone that fits the reader, and none when Enter is pressed"
       expect((sent().at(-1)?.body as { tone?: string }).tone).toBe(tone);
     }
     const before = sent().length;
-    expect(await run(["request"], { interactive: true, out: () => {}, err: () => {} }, {
-      configDir, testApiBaseUrl: api.url, homeDir: configDir, ask: ask("client"),
-    })).toBe(1);
+    for (const reader of ["", "client"]) {
+      expect(await run(["request"], { interactive: true, out: () => {}, err: () => {} }, {
+        configDir, testApiBaseUrl: api.url, homeDir: configDir, ask: ask(reader),
+      })).toBe(1);
+    }
     expect(sent()).toHaveLength(before);
   } finally {
     await api.close();

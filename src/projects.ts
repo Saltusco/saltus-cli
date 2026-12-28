@@ -31,7 +31,7 @@ async function request<T>(s: Session, path: string, body?: unknown, patch = fals
   const method = patch ? "PATCH" : body ? "POST" : "GET";
   // Generating a report waits for the model and can outlast an ordinary API call.
   const generating = path === "projects/request";
-  if (generating) s.ctx.io.out("Generating your note…");
+  if (generating) s.ctx.io.out("Writing your report…");
   const result = await s.ctx.api.request(method, "/api/v1/cli/" + path, {
     key, body, signal: s.signal, ...(generating ? { timeoutMs: 180_000 } : {}),
   });
@@ -86,31 +86,63 @@ export async function disconnect(s: Session): Promise<number> {
   return 0;
 }
 
+/** Asks which period the report covers. Nobody types a date unless they want exact ones. */
+async function reportDates(s: Session, now: number): Promise<[string, string] | null> {
+  const { io } = s.ctx;
+  const today = localDay(now);
+  const year = Number(today.slice(0, 4));
+  const choices: [string, string, string][] = [
+    ["Last 7 days", localDay(now, -6), today],
+    ["Last 30 days", localDay(now, -29), today],
+    ["Last 90 days", localDay(now, -89), today],
+    // In January "this year" is only days long, so offer the year that just ended.
+    today.slice(5, 7) === "01" ? [`All of ${year - 1}`, `${year - 1}-01-01`, `${year - 1}-12-31`] : [`${year} so far`, `${year}-01-01`, today],
+  ];
+  io.out("What should the report cover?");
+  choices.forEach(([label], i) => io.out(`  ${i + 1}. ${label}`));
+  io.out(`  ${choices.length + 1}. Custom`);
+  const answer = (await s.ask(`Choose 1-${choices.length + 1}: `)).trim();
+  const picked = /^[1-9]$/.test(answer) ? choices[Number(answer) - 1] : undefined;
+  if (picked) return [picked[1], picked[2]];
+  if (answer !== String(choices.length + 1)) {
+    io.err(`Choose a number from 1 to ${choices.length + 1}.`);
+    return null;
+  }
+  const from = (await s.ask("From (for example 2026-10-01): ")).trim();
+  const to = (await s.ask("To (press Enter for today): ")).trim() || today;
+  if (!parseDay(from) || !parseDay(to) || from > to) {
+    io.err("Check the dates. Write them as year-month-day, for example 2026-10-01.");
+    return null;
+  }
+  return [from, to];
+}
+
 export async function requestNote(s: Session, project?: Project): Promise<number> {
   if (!s.canAsk) {
     s.ctx.io.err("Run saltus request in an interactive terminal to choose dates and confirm generation.");
     return 1;
   }
   const now = s.ctx.deps.now();
-  const from = (await s.ask("Start date YYYY-MM-DD (Enter for last 7 days): ")).trim() || localDay(now, -6);
-  const to = (await s.ask("End date YYYY-MM-DD (Enter for today): ")).trim() || localDay(now);
-  if (!parseDay(from) || !parseDay(to) || from > to) {
-    s.ctx.io.err("Check your date range.");
+  const range = await reportDates(s, now);
+  if (!range) return 1;
+  const [from, to] = range;
+  // The words change with the reader.
+  s.ctx.io.out("");
+  s.ctx.io.out("Who will read it?");
+  s.ctx.io.out("  1. A client\n  2. Just me");
+  const reader = (await s.ask("Choose 1 or 2: ")).trim();
+  if (reader !== "1" && reader !== "2") {
+    s.ctx.io.err("Choose 1 or 2.");
     return 1;
   }
-  // The words change with the reader. Enter keeps the tone the account already uses.
-  const reader = (await s.ask("Who will read it? 1. A client  2. Just me (Enter for your usual tone): ")).trim();
-  if (!["", "1", "2"].includes(reader)) {
-    s.ctx.io.err("Choose 1 or 2, or press Enter.");
-    return 1;
-  }
-  const tone = reader === "1" ? "formal" : reader === "2" ? "informal" : undefined;
-  if (!await s.confirm("Use your note allowance for " + from + " to " + to + "? (y/N) ", false)) return 0;
+  const tone = reader === "1" ? "formal" : "informal";
+  if (!await s.confirm("Write your report for " + from + " to " + to + "? On Free this uses this month's report. (y/N) ", false)) return 0;
   const result = await request<{ content: string; report_id: string }>(s, "projects/request", {
     start_date: from, end_date: to, project_id: project?.id, tone,
   });
   if (!result) return 1;
-  s.ctx.io.out(clean(result.content, 20000));
+  // Line by line, as `saltus notes` does: clean() would join the paragraphs and bullets.
+  for (const line of result.content.split("\n")) s.ctx.io.out(clean(line, 20000));
   s.ctx.io.out("https://product.saltusco.com/reports/" + encodeURIComponent(result.report_id));
   return 0;
 }
