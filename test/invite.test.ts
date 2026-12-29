@@ -50,13 +50,14 @@ it("reads a code or our own link, nothing else", () => {
   for (const bad of ["", "nope", code + "0", code.toUpperCase(), "https://evil.example/signup?ref=" + code, link + "x"]) expect(inviteCode(bad)).toBeNull();
 });
 
-it("saltus invite prints the link, the terminal command and the totals", async () => {
+it("saltus invite prints one link and the totals", async () => {
   const t = await setup(true);
   try {
     const ok = await t.go(["invite"]);
     expect(ok.exit).toBe(0);
-    for (const part of [link, "saltus signup --invite " + code, "Joined 2 · Paid 1 · Free months earned 1"]) expect(ok.text).toContain(part);
+    for (const part of [link, "Joined 2 · Paid 1 · Free months earned 1"]) expect(ok.text).toContain(part);
     expect(ok.text).not.toContain("maximum");
+    expect(ok.text).not.toContain("--invite");   // One link for everyone; the page offers the terminal.
     t.answer({ status: 200, body: { code, joined: 12, paid: 12, months: 12, this_year: 12, limit: 12 } });
     expect((await t.go(["invite"])).text).toContain("this year's maximum");
     for (const bad of [{ status: 404 }, { status: 200, body: { code: "\u001b[31m" } }]) {

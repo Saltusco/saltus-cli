@@ -31,7 +31,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   },
   {
     name: "invite",
-    summary: "Your invite link: get a free month of Pro when a friend buys their first plan",
+    summary: "Show your invite link and what it has earned",
     usage: ["saltus invite"],
     example: "saltus invite",
   },

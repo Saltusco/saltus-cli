@@ -42,9 +42,6 @@ export async function inviteCommand(s: Session): Promise<number> {
   io.out("Your invite link:");
   io.out(`${APP_BASE_URL}/signup?ref=${code}`);
   io.out("");
-  io.out("If they prefer the terminal, they can run:");
-  io.out(`saltus signup --invite ${code}`);
-  io.out("");
   io.out(`Joined ${count("joined")} · Paid ${count("paid")} · Free months earned ${count("months")}`);
   if (field(res.data, "limit") !== undefined && count("this_year") >= count("limit")) {
     io.out("You've earned this year's maximum. New invites earn months again in January.");
